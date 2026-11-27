@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"splice.com/go_services/internal/shared/pipeline"
 )
 
 var (
@@ -104,7 +106,7 @@ func CombineChunks(jobID, audioURL string, audioVideoOffset float64, chunks map[
 	}
 	s := time.Now()
 
-	parseProgress(bufio.NewScanner(stdout), totalDurationSeconds, onProgress)
+	pipeline.ParseProgress(bufio.NewScanner(stdout), totalDurationSeconds, onProgress)
 
 	if err := cmd.Wait(); err != nil {
 		return "", wrapFfmpegErr(err)
@@ -144,28 +146,4 @@ func probeDurationSeconds(filePath string) (float64, error) {
 	}
 
 	return duration, nil
-}
-
-// parseProgress reads ffmpeg's `-progress pipe:1` key=value stream, draining it until
-// ffmpeg exits, and reports percent complete (capped below 100
-func parseProgress(stdout *bufio.Scanner, totalDurationSeconds float64, onProgress func(pct int)) {
-	lastPct := -1
-	for stdout.Scan() {
-		outTimeMs, ok := strings.CutPrefix(stdout.Text(), "out_time_ms=")
-		if !ok || onProgress == nil || totalDurationSeconds <= 0 {
-			continue
-		}
-
-		// ffmpeg's out_time_ms field is actually microseconds
-		outTimeUs, err := strconv.ParseInt(outTimeMs, 10, 64)
-		if err != nil {
-			continue
-		}
-
-		pct := min(int(float64(outTimeUs)/1_000_000.0/totalDurationSeconds*100), 99)
-		if pct != lastPct {
-			lastPct = pct
-			onProgress(pct)
-		}
-	}
 }
