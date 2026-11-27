@@ -19,7 +19,7 @@ type Publisher interface {
 
 // returns a throttled progress callback that publishs ProgressMessage JSON
 // to progress.{jobID}, skipping duplicate integer percents
-func NewProgressReporter(pub Publisher, jobID, stage string, logger *slog.Logger) func(pct int) {
+func NewProgressReporter(pub Publisher, jobID, stage string, msg ProgressMessage, logger *slog.Logger) func(pct int) {
 	lastProgress := -1
 
 	return func(pct int) {
@@ -27,23 +27,25 @@ func NewProgressReporter(pub Publisher, jobID, stage string, logger *slog.Logger
 			return
 		}
 
-		data, err := json.Marshal(ProgressMessage{
-			JobID:    jobID,
-			Stage:    stage,
-			Progress: pct,
-		})
-		if err != nil {
-			logger.Error("failed to marshal progress message", "job_id", jobID, "stage", stage, "err", err)
-			return
-		}
+		progressMsg := msg
+		progressMsg.Progress = pct
 
-		err = pub.Publish(fmt.Sprintf("progress.%s", jobID), data)
-		if err != nil {
-			logger.Error("failed to publish progress message", "job_id", jobID, "stage", stage, "err", err)
+		if err := PublishProgress(pub, progressMsg); err != nil {
+			logger.Error("failed to publish progress", "job_id", jobID, "stage", stage, "err", err)
 			return
 		}
 		lastProgress = pct
 	}
+}
+
+// publishes a full ProgressMessage to the progress.{JobID} topic
+func PublishProgress(pub Publisher, msg ProgressMessage) error {
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("marshal progress message: %w", err)
+	}
+
+	return pub.Publish(fmt.Sprintf("progress.%s", msg.JobID), data)
 }
 
 // returns a video file's duration in seconds via ffprobe

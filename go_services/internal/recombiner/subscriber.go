@@ -15,8 +15,11 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-const subSubject = "jobs.chunks.complete"
-const uploadTimeout, downloadTimeout = 30 * time.Second, 30 * time.Second
+const (
+	subSubject                     = "jobs.chunks.complete"
+	uploadTimeout, downloadTimeout = 30 * time.Second, 30 * time.Second
+	stage                          = "video-recombiner"
+)
 
 // recombines video chunks back into one video
 func RecombineVideo(
@@ -25,10 +28,7 @@ func RecombineVideo(
 	ackWait time.Duration, logger *slog.Logger, m *metrics, baseStorageURL string,
 ) (jetstream.ConsumeContext, error) {
 	return msgbus.ConsumeDurable(js, msgbus.ConsumerConfig{
-		Subject:       subSubject,
-		ServiceName:   "video-recombiner",
-		AckWait:       ackWait,
-		MaxAckPending: 10,
+		Subject: subSubject, ServiceName: stage, AckWait: ackWait, MaxAckPending: 10,
 	}, func(msg jetstream.Msg) {
 		payload, ok := msgbus.Decode[pipeline.ChunkCompleteMessage](msg, logger)
 		if !ok {
@@ -171,7 +171,7 @@ func recombineVideoChunks(
 		return "", downloadErr
 	}
 
-	onProgress := pipeline.NewProgressReporter(nc, payload.JobID, "video-recombiner", logger)
+	onProgress := pipeline.NewProgressReporter(nc, payload.JobID, stage, pipeline.ProgressMessage{JobID: payload.JobID, Stage: stage}, logger)
 	outputPath, err := CombineChunks(payload.JobID, payload.AudioURL, payload.AudioVideoOffset, localChunks, onProgress, m)
 	if err != nil {
 		logger.Error("failed to combine chunks", "job_id", payload.JobID, "err", err)

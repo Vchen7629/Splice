@@ -16,8 +16,11 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-const subSubject = "jobs.video.chunks"
-const uploadTimeout = 30 * time.Second
+const (
+	subSubject    = "jobs.video.chunks"
+	uploadTimeout = 30 * time.Second
+	stage         = "chunk-worker"
+)
 
 var removeAll = os.RemoveAll
 
@@ -28,10 +31,7 @@ func ConsumeVideoChunk(
 	ackWait time.Duration, logger *slog.Logger, m *metrics,
 ) (jetstream.ConsumeContext, error) {
 	return msgbus.ConsumeDurable(js, msgbus.ConsumerConfig{
-		Subject:       subSubject,
-		ServiceName:   "chunk-worker",
-		AckWait:       ackWait,
-		MaxAckPending: 10,
+		Subject: subSubject, ServiceName: stage, AckWait: ackWait, MaxAckPending: 10,
 	}, func(msg jetstream.Msg) {
 		payload, ok := msgbus.Decode[pipeline.VideoChunkMessage](msg, logger)
 		if !ok {
@@ -54,7 +54,9 @@ func ConsumeVideoChunk(
 			return
 		}
 
-		onProgress := pipeline.NewProgressReporter(nc, payload.JobID, "chunk-worker", logger)
+		onProgress := pipeline.NewProgressReporter(nc, payload.JobID, stage, pipeline.ProgressMessage{
+			JobID: payload.JobID, Stage: stage, ChunkIndex: payload.ChunkIndex, TotalChunks: payload.TotalChunks,
+		}, logger)
 
 		claimed, err := msgbus.ClaimAndRun(claimKV, payload.JobID, payload.ChunkIndex, logger, func() bool {
 			chunkName := fmt.Sprintf("%s-%d", payload.JobID, payload.ChunkIndex)
@@ -64,7 +66,7 @@ func ConsumeVideoChunk(
 				return shouldCancel
 			}
 
-			err := pipeline.AdvanceMilestone(jobMilestoneKV, payload.JobID, pipeline.JobStatus{State: "PROCESSING", Stage: "chunk-worker"})
+			err := pipeline.AdvanceMilestone(jobMilestoneKV, payload.JobID, pipeline.JobStatus{State: "PROCESSING", Stage: stage})
 			if err != nil {
 				logger.Error("failed to update job-milestones stage", "job_id", payload.JobID, "err", err)
 				msgbus.NakWithErrHandling(logger, msg)
@@ -75,7 +77,7 @@ func ConsumeVideoChunk(
 			if errors.Is(err, storage.ErrNotFound) {
 				if failErr := pipeline.AdvanceMilestone(jobMilestoneKV, payload.JobID, pipeline.JobStatus{
 					State: pipeline.StateFailed,
-					Stage: "chunk-worker",
+					Stage: stage,
 					Error: fmt.Sprintf("unprocessed chunk missing from storage (likely expired): %v", err),
 				}); failErr != nil {
 					logger.Error("failed to mark job FAILED", "job_id", payload.JobID, "err", failErr)
