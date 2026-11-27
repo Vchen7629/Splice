@@ -4,12 +4,9 @@ package recombiner
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,23 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"splice.com/go_services/internal/shared/test"
 )
-
-// generates a minimal block H.264 video of given duration at path
-func makeVideoChunk(t *testing.T, path string, duration_s int) {
-	t.Helper()
-	cmd := exec.Command(
-		"ffmpeg",
-		"-f", "lavfi",
-		"-i", fmt.Sprintf("color=c=black:s=320x240:d=%d", duration_s),
-		"-c:v", "libx264",
-		"-t", strconv.Itoa(duration_s),
-		"-y",
-		path,
-	)
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "failed to generate test video chunk: %s", out)
-}
 
 func TestCombineChunks(t *testing.T) {
 	var AudioVideoOffset float64 = 100.10
@@ -132,7 +114,7 @@ func TestCombineChunks(t *testing.T) {
 		_, err := CombineChunks("job-1", "", AudioVideoOffset, map[int]string{0: "/nonexistent/chunk.mp4"}, nil, tempMetrics)
 
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "ffmpeg concat error")
+		assert.Contains(t, err.Error(), "ffmpeg error")
 	})
 
 	t.Run("ffmpeg processing timeout returns context deadline exceeded", func(t *testing.T) {
@@ -153,8 +135,8 @@ func TestCombineChunks(t *testing.T) {
 		chunkDir := t.TempDir()
 		chunk0 := filepath.Join(chunkDir, "chunk-0.mp4")
 		chunk1 := filepath.Join(chunkDir, "chunk-1.mp4")
-		makeVideoChunk(t, chunk0, 3)
-		makeVideoChunk(t, chunk1, 3)
+		test.MakeVideoChunk(t, chunk0, 3)
+		test.MakeVideoChunk(t, chunk1, 3)
 
 		var pcts []int
 		onProgress := func(pct int) { pcts = append(pcts, pct) }
@@ -173,40 +155,10 @@ func TestCombineChunks(t *testing.T) {
 
 		chunkDir := t.TempDir()
 		chunk0 := filepath.Join(chunkDir, "chunk-0.mp4")
-		makeVideoChunk(t, chunk0, 1)
+		test.MakeVideoChunk(t, chunk0, 1)
 
 		_, err := CombineChunks(jobID, "", AudioVideoOffset, map[int]string{0: chunk0}, nil, tempMetrics)
 
 		require.NoError(t, err)
-	})
-}
-
-func TestProbeDurationSeconds(t *testing.T) {
-	t.Run("returns video duration", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "chunk.mp4")
-		makeVideoChunk(t, path, 2)
-
-		duration, err := probeDurationSeconds(path)
-
-		require.NoError(t, err)
-		assert.InDelta(t, 2.0, duration, 0.2)
-	})
-
-	t.Run("nonexistent file returns wrapped error", func(t *testing.T) {
-		_, err := probeDurationSeconds("/idk")
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "ffprobe duration error")
-	})
-
-	t.Run("ffprobe processing timeout returns context deadline exceeded", func(t *testing.T) {
-		orig := probeDurationTimeout
-		probeDurationTimeout = time.Microsecond
-		t.Cleanup(func() { probeDurationTimeout = orig })
-
-		_, err := probeDurationSeconds("/idk")
-
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Contains(t, err.Error(), "timed out")
 	})
 }

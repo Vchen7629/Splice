@@ -12,13 +12,13 @@ import (
 	"splice.com/go_services/internal/shared/test"
 )
 
-func TestJobProgressPct(t *testing.T) {
+func TestCompletedChunksPct(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("No chunks processed yet returns 0 percent", func(t *testing.T) {
 		kv := &test.MockKV{}
 
-		pct, err := jobProgressPct(ctx, kv, "job-1", 4, test.SilentLogger())
+		pct, err := completedChunksPct(ctx, kv, "job-1", 4)
 
 		require.NoError(t, err)
 		assert.Equal(t, 0, pct)
@@ -31,7 +31,7 @@ func TestJobProgressPct(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		pct, err := jobProgressPct(ctx, kv, "job-1", 4, test.SilentLogger())
+		pct, err := completedChunksPct(ctx, kv, "job-1", 4)
 
 		require.NoError(t, err)
 		assert.Equal(t, 100, pct)
@@ -44,7 +44,7 @@ func TestJobProgressPct(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		pct, err := jobProgressPct(ctx, kv, "job-1", 4, test.SilentLogger())
+		pct, err := completedChunksPct(ctx, kv, "job-1", 4)
 
 		require.NoError(t, err)
 		assert.Equal(t, 50, pct)
@@ -57,7 +57,7 @@ func TestJobProgressPct(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		pct, err := jobProgressPct(ctx, kv, "job-1", 4, test.SilentLogger())
+		pct, err := completedChunksPct(ctx, kv, "job-1", 4)
 
 		require.NoError(t, err)
 		assert.Equal(t, 0, pct, "job-10's chunks must not count toward job-1's progress")

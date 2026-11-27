@@ -22,7 +22,10 @@ const (
 	stage         = "chunk-worker"
 )
 
-var removeAll = os.RemoveAll
+var (
+	removeAll      = os.RemoveAll
+	processChunkFn = processChunk
+)
 
 // consume video chunk from nats jetstream and process it
 func ConsumeVideoChunk(
@@ -73,7 +76,7 @@ func ConsumeVideoChunk(
 				return false
 			}
 
-			outputPath, err := processChunk(payload, onProgress, m)
+			outputPath, err := processChunkFn(payload, onProgress, m)
 			if errors.Is(err, storage.ErrNotFound) {
 				if failErr := pipeline.AdvanceMilestone(jobMilestoneKV, payload.JobID, pipeline.JobStatus{
 					State: pipeline.StateFailed,

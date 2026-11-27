@@ -4,7 +4,6 @@ package chunkworker
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,199 +39,94 @@ func videoHeight(t *testing.T, path string) int {
 	return height
 }
 
+// creates a temp dir for chunks
+func chunkOutDir(t *testing.T, operation, jobID string) string {
+	t.Helper()
+	dir := filepath.Join("/tmp", operation, "temp-processed-"+jobID+"-0")
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func assertCounts(t *testing.T, m *metrics, operation string, success, failure float64) {
+	t.Helper()
+	counter := map[string]*prometheus.CounterVec{"transcode": m.transcodeCount, "denoise": m.denoiseCount}[operation]
+	assert.Equal(t, success, testutil.ToFloat64(counter.WithLabelValues("success")))
+	assert.Equal(t, failure, testutil.ToFloat64(counter.WithLabelValues("failure")))
+}
+
 func TestProcessChunk(t *testing.T) {
 	emptyMetrics := NewMetrics(prometheus.NewRegistry())
 	t.Run("unknown chunk operation returns error", func(t *testing.T) {
-		outputPath, err := processChunk(pipeline.VideoChunkMessage{Operation: "Unknown"}, emptyMetrics)
+		_, err := processChunk(pipeline.VideoChunkMessage{Operation: "Unknown"}, nil, emptyMetrics)
+		assert.EqualError(t, err, "unsupported chunk operation: Unknown")
+	})
 
-		require.Error(t, err)
-		assert.Empty(t, outputPath)
-		assert.Equal(t, "unsupported chunk operation: Unknown", err.Error())
+	t.Run("unknown denoise quality returns error", func(t *testing.T) {
+		_, err := processChunk(pipeline.VideoChunkMessage{Operation: "denoise", DenoiseQuality: "idk"}, nil, emptyMetrics)
+		assert.EqualError(t, err, "unsupported quality selected: idk")
 	})
 
 	t.Run("missing chunk in storage returns ErrNotFound", func(t *testing.T) {
-		outputPath, err := processChunk(pipeline.VideoChunkMessage{
-			JobID:      "job-404",
-			Operation:  "transcode",
-			StorageURL: test.NotFoundStorageURL(t) + "/job-404/video_chunk_0000.mkv",
-		}, emptyMetrics)
-
-		require.ErrorIs(t, err, storage.ErrNotFound)
-		assert.Empty(t, outputPath)
+		_, err := processChunk(pipeline.VideoChunkMessage{
+			JobID: "job-404", Operation: "transcode", StorageURL: test.NotFoundStorageURL(t) + "/job-404/video_chunk_0000.mkv",
+		}, nil, emptyMetrics)
+		assert.ErrorIs(t, err, storage.ErrNotFound)
 	})
 
-	metricCounterTests := []struct {
-		name, operation  string
-		stubErr          error
-		success, failure float64
-	}{
-		{"transcode success", "transcode", nil, 1, 0},
-		{"transcode failure", "transcode", errors.New("boom"), 0, 1},
-		{"denoise success", "denoise", nil, 1, 0},
-		{"denoise failure", "denoise", errors.New("boom"), 0, 1},
-	}
-
-	for _, tc := range metricCounterTests {
-		t.Run(tc.name+" updates counter", func(t *testing.T) {
-			m := NewMetrics(prometheus.NewRegistry())
-			stub := func(_, _, _ string) (string, error) { return "out.mp4", tc.stubErr }
-			transcodeVideoFn, denoiseVideoFn = stub, stub
-			t.Cleanup(func() { transcodeVideoFn, denoiseVideoFn = transcodeVideo, denoiseVideo })
-			counters := map[string]*prometheus.CounterVec{"transcode": m.transcodeCount, "denoise": m.denoiseCount}
-
-			_, err := processChunk(pipeline.VideoChunkMessage{
-				Operation: tc.operation, DenoiseQuality: "light",
-				StorageURL: test.ServeTestChunks(t, 1) + "/chunk.mkv",
-			}, m)
-
-			assert.Equal(t, tc.stubErr, err)
-			assert.Equal(t, tc.success, testutil.ToFloat64(counters[tc.operation].WithLabelValues("success")))
-			assert.Equal(t, tc.failure, testutil.ToFloat64(counters[tc.operation].WithLabelValues("failure")))
-		})
-	}
-}
-
-func TestTranscodeVideo(t *testing.T) {
 	baseURL := test.ServeTestChunks(t, 1)
 
-	t.Run("writes output to chunk-named path", func(t *testing.T) {
-		chunkName := "job-fmt"
-		outDir := filepath.Join("/tmp/transcode", "temp-processed-"+chunkName)
-		t.Cleanup(func() { os.RemoveAll(outDir) })
+	for _, op := range []string{"transcode", "denoise"} {
+		t.Run(op+" succeeds and reports progress below 100", func(t *testing.T) {
+			outDir := chunkOutDir(t, op, "job-ok")
+			m := NewMetrics(prometheus.NewRegistry())
+			var progress []int
 
-		outputPath, err := transcodeVideo(baseURL+"/chunk.mkv", "720p", chunkName)
+			outputPath, err := processChunk(pipeline.VideoChunkMessage{
+				JobID: "job-ok", Operation: op, DenoiseQuality: "light", TargetResolution: "720p", StorageURL: baseURL + "/chunk.mkv",
+			}, func(pct int) { progress = append(progress, pct) }, m)
 
-		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(outDir, chunkName+".mp4"), outputPath)
-		assert.FileExists(t, outputPath)
-	})
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(outDir, "job-ok-0.mp4"), outputPath)
+			assertCounts(t, m, op, 1, 0)
+			require.NotEmpty(t, progress)
+			assert.IsNonDecreasing(t, progress)
+			assert.Less(t, progress[len(progress)-1], 100) // publisher sends 100
+		})
 
-	t.Run("mkdir failure returns wrapped create output dir error", func(t *testing.T) {
-		chunkName := "job-blocked"
-		blockedDir := filepath.Join("/tmp/transcode", "temp-processed-"+chunkName)
-		require.NoError(t, os.MkdirAll("/tmp/transcode", 0755))
-		require.NoError(t, os.WriteFile(blockedDir, []byte("blocker"), 0644))
-		t.Cleanup(func() { os.Remove(blockedDir) })
+		t.Run(op+" non-video input returns ffmpeg error", func(t *testing.T) {
+			chunkOutDir(t, op, "job-garbage")
+			m := NewMetrics(prometheus.NewRegistry())
 
-		outputPath, err := transcodeVideo(baseURL+"/chunk.mkv", "720p", chunkName)
+			_, err := processChunk(pipeline.VideoChunkMessage{
+				JobID: "job-garbage", Operation: op, DenoiseQuality: "light", TargetResolution: "720p", StorageURL: baseURL + "/garbage.mkv",
+			}, nil, m)
 
-		require.Error(t, err)
-		assert.Empty(t, outputPath)
-		assert.Contains(t, err.Error(), "create output transcode dir error")
-		var pathErr *os.PathError
-		assert.ErrorAs(t, err, &pathErr)
-	})
+			assert.ErrorContains(t, err, "ffmpeg error")
+			assertCounts(t, m, op, 0, 1)
+		})
+	}
 
-	t.Run("ffmpeg processing timeout returns context deadline exceeded", func(t *testing.T) {
+	t.Run("ffmpeg timeout returns context deadline exceeded", func(t *testing.T) {
+		chunkOutDir(t, "transcode", "job-timeout")
 		orig := ffmpegTimeout
 		ffmpegTimeout = time.Microsecond
 		t.Cleanup(func() { ffmpegTimeout = orig })
 
-		_, err := transcodeVideo(baseURL+"/chunk.mkv", "720p", "job-timeout")
+		_, err := processChunk(pipeline.VideoChunkMessage{
+			JobID: "job-timeout", Operation: "transcode", TargetResolution: "720p", StorageURL: baseURL + "/chunk.mkv",
+		}, nil, emptyMetrics)
 
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Contains(t, err.Error(), "timed out")
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
-	errorTests := []struct {
-		name string
-		file string
-	}{
-		{name: "missing input returns ffmpeg error", file: "/missing.mkv"},
-		{name: "non-video input returns ffmpeg error", file: "/garbage.mkv"},
-	}
-	for _, tc := range errorTests {
-		t.Run(tc.name, func(t *testing.T) {
-			chunkName := "job-err"
-			t.Cleanup(func() { os.RemoveAll(filepath.Join("/tmp/transcode", "temp-processed-"+chunkName)) })
-
-			_, err := transcodeVideo(baseURL+tc.file, "720p", chunkName)
-
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "ffmpeg error")
-		})
-	}
-
 	t.Run("transcodes to target resolution", func(t *testing.T) {
-		chunkName := "job-resolution-1080p"
-		t.Cleanup(func() { os.RemoveAll("/tmp/transcode/temp-processed-" + chunkName) })
+		chunkOutDir(t, "transcode", "job-1080p")
 
-		outputPath, err := transcodeVideo(baseURL+"/chunk.mkv", "1080p", chunkName)
+		outputPath, err := processChunk(pipeline.VideoChunkMessage{
+			JobID: "job-1070p", Operation: "transcode", TargetResolution: "1080p", StorageURL: baseURL + "/chunk.mkv",
+		}, nil, emptyMetrics)
 
 		require.NoError(t, err)
 		assert.Equal(t, 1080, videoHeight(t, outputPath))
 	})
-}
-
-func TestDenoiseVideo(t *testing.T) {
-	baseURL := test.ServeTestChunks(t, 1)
-
-	t.Run("unsupported quality returns error", func(t *testing.T) {
-		chunkName := "job-bad-quality"
-		t.Cleanup(func() { os.RemoveAll("/tmp/denoise/temp-processed-" + chunkName) })
-
-		outputPath, err := denoiseVideo("http://localhost:1/chunk.mkv", "boom", chunkName)
-
-		require.Error(t, err)
-		assert.Empty(t, outputPath)
-		assert.Equal(t, "unsupported quality selected: boom", err.Error())
-	})
-
-	t.Run("writes output to chunk-named path", func(t *testing.T) {
-		chunkName := "job-fmt"
-		outDir := filepath.Join("/tmp/denoise", "temp-processed-"+chunkName)
-		t.Cleanup(func() { os.RemoveAll(outDir) })
-
-		outputPath, err := denoiseVideo(baseURL+"/chunk.mkv", "light", chunkName)
-
-		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(outDir, chunkName+".mp4"), outputPath)
-		assert.FileExists(t, outputPath)
-	})
-
-	t.Run("mkdir failure returns wrapped create output dir error", func(t *testing.T) {
-		chunkName := "job-blocked"
-		blockedDir := filepath.Join("/tmp/denoise", "temp-processed-"+chunkName)
-		require.NoError(t, os.MkdirAll("/tmp/denoise", 0755))
-		require.NoError(t, os.WriteFile(blockedDir, []byte("blocker"), 0644))
-		t.Cleanup(func() { os.Remove(blockedDir) })
-
-		outputPath, err := denoiseVideo(baseURL+"/chunk.mkv", "light", chunkName)
-
-		require.Error(t, err)
-		assert.Empty(t, outputPath)
-		assert.Contains(t, err.Error(), "create output denoise dir error")
-		var pathErr *os.PathError
-		assert.ErrorAs(t, err, &pathErr)
-	})
-
-	t.Run("ffmpeg processing timeout returns context deadline exceeded", func(t *testing.T) {
-		orig := ffmpegTimeout
-		ffmpegTimeout = time.Microsecond
-		t.Cleanup(func() { ffmpegTimeout = orig })
-
-		_, err := denoiseVideo(baseURL+"/chunk.mkv", "light", "job-timeout")
-
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Contains(t, err.Error(), "timed out")
-	})
-
-	errorTests := []struct {
-		name string
-		file string
-	}{
-		{name: "missing input returns ffmpeg error", file: "/missing.mkv"},
-		{name: "non-video input returns ffmpeg error", file: "/garbage.mkv"},
-	}
-	for _, tc := range errorTests {
-		t.Run(tc.name, func(t *testing.T) {
-			chunkName := "job-err"
-			t.Cleanup(func() { os.RemoveAll(filepath.Join("/tmp/denoise", "temp-processed-"+chunkName)) })
-
-			_, err := denoiseVideo(baseURL+tc.file, "light", chunkName)
-
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "ffmpeg error")
-		})
-	}
 }

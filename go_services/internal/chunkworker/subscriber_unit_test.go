@@ -41,7 +41,7 @@ func TestConsumeVideoChunkU(t *testing.T) {
 		chunkName := fmt.Sprintf("%s-%d", jobID, chunkIndex)
 
 		t.Cleanup(func() {
-			transcodeVideoFn = transcodeVideo
+			processChunkFn = processChunk
 			os.RemoveAll("/tmp/transcode/temp-processed-" + chunkName)
 			os.RemoveAll("/tmp/denoise/temp-processed-" + chunkName)
 		})
@@ -54,7 +54,7 @@ func TestConsumeVideoChunkU(t *testing.T) {
 		}))
 		t.Cleanup(storageSrv.Close)
 
-		transcodeVideoFn = func(_, _, chunkName string) (string, error) {
+		processChunkFn = func(pipeline.VideoChunkMessage, func(int), *metrics) (string, error) {
 			outDir := "/tmp/transcode/temp-processed-" + chunkName
 			if err := os.MkdirAll(outDir, 0755); err != nil {
 				return "", err
@@ -79,9 +79,10 @@ func TestConsumeVideoChunkU(t *testing.T) {
 		consumer := &test.MockConsumerWithMsg{Msg: msg}
 		js := &test.MockJS{JStream: &test.MockStream{Cons: consumer}}
 		processedKV := &test.MockKV{}
+		drainer := &test.MockDrainer{}
 
 		_, err = ConsumeVideoChunk(
-			storageSrv.URL, &test.MockDrainer{}, js, processedKV, &test.MockKV{}, &test.MockKV{},
+			storageSrv.URL, drainer, js, processedKV, &test.MockKV{}, &test.MockKV{},
 			30*time.Second, test.SilentLogger(), tempMetrics,
 		)
 		require.NoError(t, err)
@@ -89,6 +90,14 @@ func TestConsumeVideoChunkU(t *testing.T) {
 		assert.True(t, msg.AckCalled, "expected successful processing to ack the message")
 		assert.False(t, msg.NakCalled, "expected successful processing not to nak the message")
 		assert.Equal(t, fmt.Sprintf("%s.%d", jobID, chunkIndex), processedKV.PutKey)
+
+		assert.Equal(t, "progress."+jobID, drainer.PublishSubj)
+		var progress pipeline.ProgressMessage
+		require.NoError(t, json.Unmarshal(drainer.PublishData, &progress))
+		assert.Equal(t, pipeline.ProgressMessage{
+			JobID: jobID, Stage: "chunk-worker", Progress: 100,
+			ChunkIndex: chunkIndex, TotalChunks: 1, MinProgress: 100,
+		}, progress, "chunk reports 100 after upload and chunk-complete publish")
 	})
 
 	// failure tests
@@ -213,4 +222,36 @@ func TestConsumeVideoChunkU(t *testing.T) {
 		assert.True(t, msg.TermCalled)
 		assert.False(t, msg.NakCalled)
 	})
+}
+
+func TestCleanupTempFolders(t *testing.T) {
+	t.Cleanup(func() { removeAll = os.RemoveAll })
+
+	tests := []struct {
+		name       string
+		failOnCall int
+	}{
+		{"transcode dir removal error still removes denoise dir", 1},
+		{"denoise dir removal error is logged and returns", 2},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			removeAll = func(path string) error {
+				paths = append(paths, path)
+				if len(paths) == tc.failOnCall {
+					return errors.New("remove failed")
+				}
+				return nil
+			}
+
+			cleanupTempFolders("job-cleanup-0", test.SilentLogger())
+
+			assert.Equal(t, []string{
+				"/tmp/transcode/temp-processed-job-cleanup-0",
+				"/tmp/denoise/temp-processed-job-cleanup-0",
+			}, paths)
+		})
+	}
 }

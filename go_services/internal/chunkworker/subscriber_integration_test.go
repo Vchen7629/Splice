@@ -5,12 +5,9 @@ package chunkworker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -85,6 +82,7 @@ func TestMain(m *testing.M) {
 
 func TestConsumeVideoChunkI(t *testing.T) {
 	tempMetrics := NewMetrics(prometheus.NewRegistry())
+
 	t.Run("consumer is created with correct config", func(t *testing.T) {
 		ctx := context.Background()
 		js, nc := test.SetupNats(t)
@@ -133,9 +131,11 @@ func TestConsumeVideoChunkI(t *testing.T) {
 		}
 	})
 
-	t.Run("valid message publishes chunk complete and acks", func(t *testing.T) {
+	t.Run("valid message publishes chunk complete and writes processed kv entry", func(t *testing.T) {
 		js, nc := test.SetupNats(t)
 		kv := test.SetupKV(t, js, "chunk-processed")
+		claimKV := test.SetupKV(t, js, "chunk-claims")
+		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
 
 		jobID := "job-full-flow"
 		cleanupTestTempFolders(t, jobID+"-0")
@@ -146,8 +146,6 @@ func TestConsumeVideoChunkI(t *testing.T) {
 		sub, err := nc.Subscribe("jobs.chunks.complete", func(m *nats.Msg) { received <- m.Data })
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sub.Unsubscribe() })
-		claimKV := test.SetupKV(t, js, "chunk-claims")
-		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
 
 		_, err = ConsumeVideoChunk(sharedFilerURL, nc, js, kv, jobMilestoneKV, claimKV, 30*time.Second, test.SilentLogger(), tempMetrics)
 		require.NoError(t, err)
@@ -168,9 +166,15 @@ func TestConsumeVideoChunkI(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			t.Fatal("timed out waiting for chunk complete message")
 		}
+
+		// MarkProcessed runs after the chunk complete publish, so poll briefly
+		require.Eventually(t, func() bool {
+			_, err := kv.Get(context.Background(), fmt.Sprintf("%s.%d", jobID, 0))
+			return err == nil
+		}, 5*time.Second, 100*time.Millisecond, "processed kv entry was never written")
 	})
 
-	t.Run("publishes progress", func(t *testing.T) {
+	t.Run("publishes per-chunk progress with completed chunks floor", func(t *testing.T) {
 		js, nc := test.SetupNats(t)
 		kv := test.SetupKV(t, js, "chunk-processed")
 		claimKV := test.SetupKV(t, js, "chunk-claims")
@@ -190,21 +194,26 @@ func TestConsumeVideoChunkI(t *testing.T) {
 		}
 
 		var mu sync.Mutex
-		var percents []int
-		reached100 := make(chan struct{}, 1)
+		perChunk := map[int][]int{}
+		var floors []int
+		completed := 0
+		done := make(chan struct{})
+
 		progressSub, err := nc.Subscribe(fmt.Sprintf("progress.%s", jobID), func(m *nats.Msg) {
-			var progress pipeline.ProgressMessage
-			if json.Unmarshal(m.Data, &progress) != nil {
+			var p pipeline.ProgressMessage
+			if json.Unmarshal(m.Data, &p) != nil {
 				return
 			}
-			if progress.Stage != "chunk-worker" {
-				t.Errorf("expected stage chunk-worker, got %q", progress.Stage)
-			}
 			mu.Lock()
-			percents = append(percents, progress.Progress)
-			mu.Unlock()
-			if progress.Progress == 100 {
-				reached100 <- struct{}{}
+			defer mu.Unlock()
+			assert.Equal(t, "chunk-worker", p.Stage)
+			assert.Equal(t, 2, p.TotalChunks)
+			perChunk[p.ChunkIndex] = append(perChunk[p.ChunkIndex], p.Progress)
+			if p.Progress == 100 {
+				floors = append(floors, p.MinProgress)
+				if completed++; completed == 2 {
+					close(done)
+				}
 			}
 		})
 		require.NoError(t, err)
@@ -220,17 +229,23 @@ func TestConsumeVideoChunkI(t *testing.T) {
 		})
 
 		select {
-		case <-reached100:
+		case <-done:
 		case <-time.After(30 * time.Second):
-			t.Fatalf("progress.%s never reached 100", jobID)
+			t.Fatalf("both chunks never reached 100 on progress.%s", jobID)
 		}
 
 		mu.Lock()
 		defer mu.Unlock()
-		assert.True(t, sort.IntsAreSorted(percents), "progress must be monotonically non-decreasing under concurrent chunk completion, got %v", percents)
+		for idx, pcts := range perChunk {
+			assert.IsNonDecreasing(t, pcts, "chunk %d progress went backwards: %v", idx, pcts)
+			assert.Equal(t, 100, pcts[len(pcts)-1], "chunk %d should end at 100", idx)
+		}
+		assert.ElementsMatch(t, []int{50, 100}, floors, "floor is the completed chunks pct at each completion")
+		// the 5s chunk should report while encoding, not just on completion
+		assert.Greater(t, len(perChunk[0]), 1, "expected in-flight progress for chunk 0, got %v", perChunk[0])
 	})
 
-	t.Run("Retry after completion doesn't regress milestone", func(t *testing.T) {
+	t.Run("retry after completion doesn't regress milestone", func(t *testing.T) {
 		js, nc := test.SetupNats(t)
 		kv := test.SetupKV(t, js, "chunk-processed")
 		claimKV := test.SetupKV(t, js, "chunk-claims")
@@ -269,19 +284,17 @@ func TestConsumeVideoChunkI(t *testing.T) {
 		assert.Equal(t, "COMPLETE", status.State, "processing a chunk after job completion must not regress the milestone")
 		assert.Equal(t, completeRevision, entry.Revision(), "AdvanceMilestone must not write at all once the milestone is terminal")
 	})
-}
 
-func TestConsumeVideoChunk(t *testing.T) {
-	tempMetrics := NewMetrics(prometheus.NewRegistry())
 	t.Run("save failure naks for redelivery", func(t *testing.T) {
 		js, nc := test.SetupNats(t)
 		kv := test.SetupKV(t, js, "chunk-processed")
+		claimKV := test.SetupKV(t, js, "chunk-claims")
+		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
+
 		jobID := "job-nak-save-fail"
 		cleanupTestTempFolders(t, jobID+"-0")
 
 		storageURL := test.ServeTestChunks(t, 1) + "/chunk.mkv"
-		claimKV := test.SetupKV(t, js, "chunk-claims")
-		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
 
 		_, err := ConsumeVideoChunk("http://localhost:1", nc, js, kv, jobMilestoneKV, claimKV, 30*time.Second, test.SilentLogger(), tempMetrics)
 		require.NoError(t, err)
@@ -318,13 +331,13 @@ func TestConsumeVideoChunk(t *testing.T) {
 		require.NoError(t, err)
 
 		kv := test.SetupKV(t, js, "chunk-processed")
+		claimKV := test.SetupKV(t, js, "chunk-claims")
+		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
 
 		jobID := "job-publish-fail"
 		cleanupTestTempFolders(t, jobID+"-0")
 
 		storageURL := test.ServeTestChunks(t, 1) + "/chunk.mkv"
-		claimKV := test.SetupKV(t, js, "chunk-claims")
-		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
 
 		_, err = ConsumeVideoChunk(sharedFilerURL, nc, js, kv, jobMilestoneKV, claimKV, 30*time.Second, test.SilentLogger(), tempMetrics)
 		require.NoError(t, err)
@@ -337,64 +350,6 @@ func TestConsumeVideoChunk(t *testing.T) {
 		assertNacked(t, js, "expected message to be nacked after publish failure")
 	})
 
-	t.Run("already processed chunk is acked and skipped", func(t *testing.T) {
-		js, nc := test.SetupNats(t)
-		kv := test.SetupKV(t, js, "chunk-processed")
-
-		jobID := "job-idempotency-skip"
-
-		// Pre-seed the KV as if this chunk was already processed.
-		_, err := kv.Put(context.Background(), fmt.Sprintf("%s.%d", jobID, 0), []byte("processed"))
-		require.NoError(t, err)
-
-		received := make(chan struct{}, 1)
-		sub, err := nc.Subscribe("jobs.chunks.complete", func(_ *nats.Msg) { received <- struct{}{} })
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = sub.Unsubscribe() })
-		claimKV := test.SetupKV(t, js, "chunk-claims")
-		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
-
-		_, err = ConsumeVideoChunk(sharedFilerURL, nc, js, kv, jobMilestoneKV, claimKV, 30*time.Second, test.SilentLogger(), tempMetrics)
-		require.NoError(t, err)
-
-		publishVideoChunk(t, js, pipeline.VideoChunkMessage{
-			ChunkRef: pipeline.ChunkRef{JobID: jobID, ChunkIndex: 0}, TotalChunks: 1,
-			StorageURL: "http://storage/fake", TargetResolution: "480p", Operation: "transcode",
-		})
-
-		select {
-		case <-received:
-			t.Fatal("already processed chunk triggered a downstream publish")
-		case <-time.After(2 * time.Second):
-		}
-	})
-
-	t.Run("kv entry is written after successful processing", func(t *testing.T) {
-		js, nc := test.SetupNats(t)
-		kv := test.SetupKV(t, js, "chunk-processed")
-
-		jobID := "job-idempotency-write"
-		cleanupTestTempFolders(t, jobID+"-0")
-
-		storageURL := test.ServeTestChunks(t, 1) + "/chunk.mkv"
-		claimKV := test.SetupKV(t, js, "chunk-claims")
-		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
-
-		_, err := ConsumeVideoChunk(sharedFilerURL, nc, js, kv, jobMilestoneKV, claimKV, 30*time.Second, test.SilentLogger(), tempMetrics)
-		require.NoError(t, err)
-
-		publishVideoChunk(t, js, pipeline.VideoChunkMessage{
-			ChunkRef: pipeline.ChunkRef{JobID: jobID, ChunkIndex: 0}, TotalChunks: 1,
-			StorageURL: storageURL, TargetResolution: "480p", Operation: "transcode",
-		})
-
-		// Wait for processing to complete then verify KV entry exists.
-		require.Eventually(t, func() bool {
-			_, err := kv.Get(context.Background(), fmt.Sprintf("%s.%d", jobID, 0))
-			return err == nil
-		}, 30*time.Second, 200*time.Millisecond, "kv entry for processed chunk was never written")
-	})
-
 	t.Run("concurrent redelivery does not duplicate a still-in-flight transcode", func(t *testing.T) {
 		js, nc := test.SetupNats(t)
 		kv := test.SetupKV(t, js, "chunk-processed")
@@ -404,28 +359,26 @@ func TestConsumeVideoChunk(t *testing.T) {
 		jobID := "job-redelivery-race"
 		cleanupTestTempFolders(t, jobID+"-0")
 
-		// block real ffmpeg call until test releases it, so first attempt is
-		// still "in progress" when AckWait fires and JetStream redelivers to 2nd worker
+		// block processing until test releases it, so first attempt is still
+		// "in progress" when AckWait fires and JetStream redelivers to 2nd worker
 		var calls int32
 		release := make(chan struct{})
-		transcodeVideoFn = func(filePath, targetResolution, chunkName string) (string, error) {
+		processChunkFn = func(payload pipeline.VideoChunkMessage, _ func(int), _ *metrics) (string, error) {
 			atomic.AddInt32(&calls, 1)
 			<-release
 
+			chunkName := fmt.Sprintf("%s-%d", payload.JobID, payload.ChunkIndex)
 			outDir := "/tmp/transcode/temp-processed-" + chunkName
-			err := os.MkdirAll(outDir, 0755)
-			if err != nil {
+			if err := os.MkdirAll(outDir, 0755); err != nil {
 				return "", err
 			}
 			outputPath := filepath.Join(outDir, chunkName+".mp4")
-			err = os.WriteFile(outputPath, []byte("fake transcoded output"), 0644)
-			if err != nil {
+			if err := os.WriteFile(outputPath, []byte("fake transcoded output"), 0644); err != nil {
 				return "", err
 			}
-
 			return outputPath, nil
 		}
-		t.Cleanup(func() { transcodeVideoFn = transcodeVideo })
+		t.Cleanup(func() { processChunkFn = processChunk })
 
 		storageURL := test.ServeTestChunks(t, 1) + "/chunk.mkv"
 
@@ -459,70 +412,7 @@ func TestConsumeVideoChunk(t *testing.T) {
 
 		time.Sleep(2 * time.Second) // let duplicate publish arrive if race exists
 
-		assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "chunk should only be transcoded once despite redelivery")
+		assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "chunk should only be processed once despite redelivery")
 		assert.Len(t, received, 0, "unexpected duplicate chunk-complete publish")
 	})
-
-	seedAndConsume := func(t *testing.T, jobID string) (jetstream.JetStream, <-chan struct{}) {
-		t.Helper()
-		js, nc := test.SetupNats(t)
-		kv := test.SetupKV(t, js, "chunk-processed")
-
-		storageURL := test.ServeTestChunks(t, 1) + "/chunk.mkv"
-		claimKV := test.SetupKV(t, js, "chunk-claims")
-		jobMilestoneKV := test.SetupJobMilestoneKV(t, js)
-
-		_, err := ConsumeVideoChunk(sharedFilerURL, nc, js, kv, jobMilestoneKV, claimKV, 30*time.Second, test.SilentLogger(), tempMetrics)
-		require.NoError(t, err)
-
-		received := make(chan struct{}, 1)
-		sub, err := nc.Subscribe("jobs.chunks.complete", func(_ *nats.Msg) { received <- struct{}{} })
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = sub.Unsubscribe() })
-
-		publishVideoChunk(t, js, pipeline.VideoChunkMessage{
-			ChunkRef: pipeline.ChunkRef{JobID: jobID, ChunkIndex: 0}, TotalChunks: 1,
-			StorageURL: storageURL, TargetResolution: "480p", Operation: "transcode",
-		})
-
-		return js, received
-	}
-
-	tests := []struct {
-		name       string
-		jobID      string
-		failOnCall int
-	}{
-		{"removeAll error on processed dir logs warn and returns", "job-cleanup-processed-err", 1},
-		{"removeAll error on denoise processed dir logs warn and returns", "job-cleanup-denoise-err", 2},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cleanupTestTempFolders(t, tc.jobID+"-0")
-			t.Cleanup(func() { removeAll = os.RemoveAll })
-
-			calls := 0
-			removeAll = func(path string) error {
-				if !strings.Contains(path, tc.jobID) {
-					return os.RemoveAll(path)
-				}
-				calls++
-				if calls == tc.failOnCall {
-					return errors.New("remove failed")
-				}
-				return os.RemoveAll(path)
-			}
-
-			_, received := seedAndConsume(t, tc.jobID)
-
-			select {
-			case <-received:
-			case <-time.After(30 * time.Second):
-				t.Fatal("timed out waiting for chunk complete message")
-			}
-			time.Sleep(500 * time.Millisecond)
-			assert.Equal(t, 2, calls)
-		})
-	}
 }

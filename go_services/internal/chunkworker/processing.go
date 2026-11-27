@@ -17,8 +17,6 @@ import (
 var (
 	downloadTimeout      = 30 * time.Second
 	probeDurationTimeout = 15 * time.Second
-	transcodeVideoCmd    = transcodeCmd
-	denoiseVideoCmd      = denoiseCmd
 )
 
 // process a video chunk from nats msg. Fetches the chunk -> transcods it. returns the outputPath and the error
@@ -60,7 +58,7 @@ func processChunk(payload pipeline.VideoChunkMessage, onProgress func(pct int), 
 	defer cancel()
 
 	if processType == "transcode" {
-		cmd := transcodeVideoCmd(ctx, payload.StorageURL, payload.TargetResolution, outputPath)
+		cmd := transcodeCmd(ctx, payload.StorageURL, payload.TargetResolution, outputPath)
 
 		st := time.Now()
 		if err := pipeline.RunProcessingWithProgress(ctx, cmd, "transcode", duration, onProgress); err != nil {
@@ -73,7 +71,7 @@ func processChunk(payload pipeline.VideoChunkMessage, onProgress func(pct int), 
 		return outputPath, nil
 	}
 
-	cmd, err := denoiseVideoCmd(ctx, payload.StorageURL, payload.DenoiseQuality, outputPath)
+	cmd, err := denoiseCmd(ctx, payload.StorageURL, payload.DenoiseQuality, outputPath)
 	if err != nil {
 		m.denoiseCount.WithLabelValues("failure").Inc()
 		return "", err
