@@ -17,11 +17,7 @@ func publishJetstreamProcessedMsg(
 	const pubSubject = "jobs.chunks.complete"
 
 	err := msgbus.Publish(js, pipeline.ChunkCompleteMessage{
-		ChunkRef:         payload.ChunkRef,
-		TotalChunks:      payload.TotalChunks,
-		StorageURL:       storageUrl,
-		AudioURL:         payload.AudioURL,
-		AudioVideoOffset: payload.AudioVideoOffset,
+		ChunkRef: payload.ChunkRef, TotalChunks: payload.TotalChunks, StorageURL: storageUrl, AudioURL: payload.AudioURL, AudioVideoOffset: payload.AudioVideoOffset,
 	}, pubSubject)
 	if err != nil {
 		logger.Error("failed to pub chunk complete msg", "job_id", payload.JobID, "chunk_index", payload.ChunkIndex, "err", err)
@@ -32,11 +28,17 @@ func publishJetstreamProcessedMsg(
 		return err
 	}
 
-	pct, err := jobProgressPct(context.Background(), processedKV, payload.JobID, payload.TotalChunks, logger)
+	progressMsg := pipeline.ProgressMessage{JobID: payload.JobID, Stage: stage, Progress: 100, ChunkIndex: payload.ChunkIndex, TotalChunks: payload.TotalChunks}
+
+	progressFloorPct, err := completedChunksPct(context.Background(), processedKV, payload.JobID, payload.TotalChunks)
 	if err != nil {
-		logger.Error("failed to compute job progress", "job_id", payload.JobID, "err", err)
+		logger.Error("failed to compute completed chunks floor", "job_id", payload.JobID, "err", err)
 	} else {
-		pipeline.NewProgressReporter(nc, payload.JobID, "chunk-worker", logger)(pct)
+		progressMsg.MinProgress = progressFloorPct
+	}
+
+	if err := pipeline.PublishProgress(nc, progressMsg); err != nil {
+		logger.Error("failed to publish chunk progress", "job_id", payload.JobID, "chunk_index", payload.ChunkIndex, "err", err)
 	}
 
 	return nil

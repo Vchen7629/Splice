@@ -3,15 +3,14 @@ package chunkworker
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-// returns percent of a job's chunks that has been marked processed in processedKV
+// returns the pct of the job's chunks marked processed in processedKV rounded down
 // read fresh from KV each call so it's monotonic with multiple horizontally scaled workers
-func jobProgressPct(ctx context.Context, processedKV jetstream.KeyValue, jobID string, totalChunks int, logger *slog.Logger) (int, error) {
+func completedChunksPct(ctx context.Context, processedKV jetstream.KeyValue, jobID string, totalChunks int) (int, error) {
 	if totalChunks <= 0 {
 		return 0, nil
 	}
@@ -30,5 +29,5 @@ func jobProgressPct(ctx context.Context, processedKV jetstream.KeyValue, jobID s
 		}
 	}
 
-	return completed * 100 / totalChunks, nil
+	return min(completed*100/totalChunks, 100), nil
 }
