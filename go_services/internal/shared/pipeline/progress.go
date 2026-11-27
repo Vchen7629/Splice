@@ -19,7 +19,7 @@ type Publisher interface {
 
 // returns a throttled progress callback that publishs ProgressMessage JSON
 // to progress.{jobID}, skipping duplicate integer percents
-func NewProgressReporter(pub Publisher, jobID, stage string, msg ProgressMessage, logger *slog.Logger) func(pct int) {
+func NewProgressReporter(pub Publisher, msg ProgressMessage, logger *slog.Logger) func(pct int) {
 	lastProgress := -1
 
 	return func(pct int) {
@@ -31,7 +31,7 @@ func NewProgressReporter(pub Publisher, jobID, stage string, msg ProgressMessage
 		progressMsg.Progress = pct
 
 		if err := PublishProgress(pub, progressMsg); err != nil {
-			logger.Error("failed to publish progress", "job_id", jobID, "stage", stage, "err", err)
+			logger.Error("failed to publish progress", "job_id", msg.JobID, "stage", msg.JobID, "err", err)
 			return
 		}
 		lastProgress = pct

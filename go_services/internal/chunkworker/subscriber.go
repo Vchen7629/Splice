@@ -54,7 +54,7 @@ func ConsumeVideoChunk(
 			return
 		}
 
-		onProgress := pipeline.NewProgressReporter(nc, payload.JobID, stage, pipeline.ProgressMessage{
+		onProgress := pipeline.NewProgressReporter(nc, pipeline.ProgressMessage{
 			JobID: payload.JobID, Stage: stage, ChunkIndex: payload.ChunkIndex, TotalChunks: payload.TotalChunks,
 		}, logger)
 

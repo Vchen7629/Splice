@@ -171,7 +171,7 @@ func recombineVideoChunks(
 		return "", downloadErr
 	}
 
-	onProgress := pipeline.NewProgressReporter(nc, payload.JobID, stage, pipeline.ProgressMessage{JobID: payload.JobID, Stage: stage}, logger)
+	onProgress := pipeline.NewProgressReporter(nc, pipeline.ProgressMessage{JobID: payload.JobID, Stage: stage}, logger)
 	outputPath, err := CombineChunks(payload.JobID, payload.AudioURL, payload.AudioVideoOffset, localChunks, onProgress, m)
 	if err != nil {
 		logger.Error("failed to combine chunks", "job_id", payload.JobID, "err", err)
