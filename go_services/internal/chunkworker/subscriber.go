@@ -54,6 +54,8 @@ func ConsumeVideoChunk(
 			return
 		}
 
+		onProgress := pipeline.NewProgressReporter(nc, payload.JobID, "chunk-worker", logger)
+
 		claimed, err := msgbus.ClaimAndRun(claimKV, payload.JobID, payload.ChunkIndex, logger, func() bool {
 			chunkName := fmt.Sprintf("%s-%d", payload.JobID, payload.ChunkIndex)
 			defer cleanupTempFolders(chunkName, logger)
@@ -69,7 +71,7 @@ func ConsumeVideoChunk(
 				return false
 			}
 
-			outputPath, err := processChunk(payload, m)
+			outputPath, err := processChunk(payload, onProgress, m)
 			if errors.Is(err, storage.ErrNotFound) {
 				if failErr := pipeline.AdvanceMilestone(jobMilestoneKV, payload.JobID, pipeline.JobStatus{
 					State: pipeline.StateFailed,

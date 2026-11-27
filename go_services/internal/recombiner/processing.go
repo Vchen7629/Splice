@@ -1,8 +1,6 @@
 package recombiner
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -19,7 +17,7 @@ import (
 var (
 	recombineChunkTimeout = 15 * time.Minute // TODO: in the future update this to scale with video size via ffprobe
 	probeDurationTimeout  = 15 * time.Second
-	videoFetchTimeout = strconv.FormatInt(int64(30*time.Second/time.Microsecond), 10) // 30s download timeout
+	videoFetchTimeout     = strconv.FormatInt(int64(30*time.Second/time.Microsecond), 10) // 30s download timeout
 )
 
 // stitches transcoded/denoise video chunks for a job into a single output video file
@@ -62,7 +60,7 @@ func CombineChunks(jobID, audioURL string, audioVideoOffset float64, chunks map[
 	// rather than failing entire combine
 	var totalDurationSeconds float64
 	for _, i := range indices {
-		duration, probeErr := probeDurationSeconds(chunks[i])
+		duration, probeErr := pipeline.ProbeDurationSeconds(probeDurationTimeout, "-protocol_whitelist", "file,pipe", chunks[i])
 		if probeErr == nil {
 			totalDurationSeconds += duration
 		}
@@ -73,43 +71,11 @@ func CombineChunks(jobID, audioURL string, audioVideoOffset float64, chunks map[
 
 	outputPath = filepath.Join(outDir, "output.mp4")
 
-	videoOffset, audioOffset := max(0, -audioVideoOffset), max(0, audioVideoOffset)
-	args := []string{"-xerror", "-itsoffset", strconv.FormatFloat(videoOffset, 'f', 6, 64), // to handle mismatched video and audio start time
-		"-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe", "-i", manifestPath}
-	if audioURL != "" {
-		args = append(args, "-rw_timeout", videoFetchTimeout, "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "5xx", "-reconnect_delay_max", "10",
-			"-itsoffset", strconv.FormatFloat(audioOffset, 'f', 6, 64), // to handle mismatched video and audio start time
-			"-protocol_whitelist", "http,https,tcp,tls", "-i", audioURL, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac")
-	} else {
-		args = append(args, "-c", "copy")
-	}
-	args = append(args, "-progress", "pipe:1", "-y", outputPath)
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd := recombineCmd(ctx, audioVideoOffset, manifestPath, audioURL, outputPath)
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", fmt.Errorf("ffmpeg stdout pipe error: %w", err)
-	}
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	wrapFfmpegErr := func(err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("ffmpeg concat timed out after %s: %w", recombineChunkTimeout, ctxErr)
-		}
-		return fmt.Errorf("ffmpeg concat error: %w\n%s", err, stderr.String())
-	}
-
-	if err := cmd.Start(); err != nil {
-		return "", wrapFfmpegErr(err)
-	}
 	s := time.Now()
-
-	pipeline.ParseProgress(bufio.NewScanner(stdout), totalDurationSeconds, onProgress)
-
-	if err := cmd.Wait(); err != nil {
-		return "", wrapFfmpegErr(err)
+	if err := pipeline.RunProcessingWithProgress(ctx, cmd, "recombiner", totalDurationSeconds, onProgress); err != nil {
+		return "", err
 	}
 	m.recombineLatency.Observe(time.Since(s).Seconds())
 
@@ -120,30 +86,19 @@ func CombineChunks(jobID, audioURL string, audioVideoOffset float64, chunks map[
 	return outputPath, nil
 }
 
-// returns a video file's duration in seconds via ffprobe
-func probeDurationSeconds(filePath string) (float64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), probeDurationTimeout)
-	defer cancel()
-
-	out, err := exec.CommandContext(
-		ctx,
-		"ffprobe",
-		"-v", "error",
-		"-show_entries", "format=duration",
-		"-of", "csv=p=0",
-		"-protocol_whitelist", "file,pipe", filePath,
-	).Output()
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, fmt.Errorf("ffprobe timed out after %s: %w", probeDurationTimeout, ctxErr)
-		}
-		return 0, fmt.Errorf("ffprobe duration error: %w", err)
+// builds the ffmpeg command flags required for recombining video chunks
+func recombineCmd(ctx context.Context, audioVideoOffset float64, manifestPath, audioURL, outputPath string) *exec.Cmd {
+	videoOffset, audioOffset := max(0, -audioVideoOffset), max(0, audioVideoOffset)
+	args := []string{"-xerror", "-itsoffset", strconv.FormatFloat(videoOffset, 'f', 6, 64), // to handle mismatched video and audio start time
+		"-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe", "-i", manifestPath}
+	if audioURL != "" {
+		args = append(args, "-rw_timeout", videoFetchTimeout, "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_on_http_error", "5xx", "-reconnect_delay_max", "10",
+			"-itsoffset", strconv.FormatFloat(audioOffset, 'f', 6, 64), // to handle mismatched video and audio start time
+			"-protocol_whitelist", "http,https,tcp,tls", "-i", audioURL, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac")
+	} else {
+		args = append(args, "-c", "copy")
 	}
+	args = append(args, "-nostats", "-progress", "pipe:1", "-y", outputPath)
 
-	duration, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
-	if err != nil {
-		return 0, fmt.Errorf("failed to parse ffprobe duration output %q: %w", out, err)
-	}
-
-	return duration, nil
+	return exec.CommandContext(ctx, "ffmpeg", args...)
 }
