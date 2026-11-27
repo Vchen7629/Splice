@@ -45,8 +45,12 @@ type JobCompleteMessage struct {
 }
 
 // published on ephemeral core-NATS subject "progress.{job_id}" for progress tracking
+// MinProgress is used so if a user refreshes the page while it processes it wont jump back to 0 pct
 type ProgressMessage struct {
-	JobID    string `json:"job_id"`
-	Stage    string `json:"stage"`
-	Progress int    `json:"progress"`
+	JobID       string `json:"job_id"`
+	Stage       string `json:"stage"`
+	Progress    int    `json:"progress"`
+	ChunkIndex  int    `json:"chunk_index,omitempty"`
+	TotalChunks int    `json:"total_chunks,omitempty"`
+	MinProgress int    `json:"min_progress,omitempty"`
 }
