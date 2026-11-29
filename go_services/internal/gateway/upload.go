@@ -24,6 +24,7 @@ import (
 const (
 	uploadTimeout     = 10 * time.Minute // this needs to stay under the http server WriteTimeout
 	uploadConcurrency = 6                // max uploads of chunked videos to storage at once
+	uploadSizeLimit	  = 10 << 30		 // 10 GiB Limit
 )
 
 type uploadResponse struct {
@@ -150,7 +151,7 @@ func (v *videoHandler) acquireUploadSlot(ctx context.Context) (release func(), o
 
 // sets the limit for the upload size, validates the upload request and returns the upload values
 func (v *videoHandler) parseUploadRequest(w http.ResponseWriter, r *http.Request) (uploadParams, multipart.File, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, v.maxUploadBytes) // 10GiB limit
+	r.Body = http.MaxBytesReader(w, r.Body, v.maxUploadBytes)
 
 	err := r.ParseMultipartForm(32 << 20)
 	if err != nil {
