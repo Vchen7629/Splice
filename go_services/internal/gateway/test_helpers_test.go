@@ -74,7 +74,7 @@ func NewUploadRequest(t *testing.T, target, filename string, fileContent []byte,
 // Seed pre-populates entries; GetErr forces an error on every Get; PutErr forces an error on every Put.
 type MockKV struct {
 	jetstream.KeyValue
-	CreateErr 	 error
+	CreateErr    error
 	GetErr       error
 	WatchErr     error
 	UpdateErr    error
@@ -94,16 +94,15 @@ func (m *MockKV) Seed(key string, value []byte) {
 	m.entries[key] = value
 }
 
-
 func (m *MockKV) Create(_ context.Context, key string, value []byte, _ ...jetstream.KVCreateOpt) (uint64, error) {
 	if m.CreateErr != nil {
-			return 0, m.CreateErr
+		return 0, m.CreateErr
 	}
 	if m.entries == nil {
-			m.entries = make(map[string][]byte)
+		m.entries = make(map[string][]byte)
 	}
 	if _, exists := m.entries[key]; exists {
-			return 0, jetstream.ErrKeyExists
+		return 0, jetstream.ErrKeyExists
 	}
 	m.entries[key] = value
 	return 1, nil

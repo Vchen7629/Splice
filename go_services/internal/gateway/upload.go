@@ -97,16 +97,11 @@ func (v *videoHandler) uploadVideoRoute(w http.ResponseWriter, r *http.Request) 
 
 	jobID := uuid.New().String()
 
-	initState, err := json.Marshal(pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "upload"})
-	if err != nil {
-		http.Error(w, "error marshalling status", http.StatusInternalServerError)
-		v.logger.Error("error marshalling status", "err", err)
-		return
-	}
+	initState, _ := json.Marshal(pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "upload"}) // json marshal on plain str fields cant fail
 
 	if _, err := v.kv.Create(r.Context(), jobID, initState); err != nil {
 		http.Error(w, "failed to record job status", http.StatusInternalServerError)
-		v.logger.Error("failed to update job status kv to processing", "err", err)
+		v.logger.Error("failed to update job status kv to processing", "job_id", jobID, "err", err)
 		return
 	}
 
