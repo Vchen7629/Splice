@@ -35,38 +35,6 @@ func mustMarshalStatus(t *testing.T, status pipeline.JobStatus) []byte {
 	return b
 }
 
-func TestUpdateJobStatusKV(t *testing.T) {
-	tests := []struct {
-		name    string
-		kv      *MockKV
-		wantErr bool
-	}{
-		{name: "success returns nil", kv: NewMockKV(), wantErr: false},
-		{
-			name: "KV Put error returns error",
-			kv: func() *MockKV {
-				m := NewMockKV()
-				m.PutErr = errors.New("kv unavailable")
-				return m
-			}(),
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h := &KVHandler{logger: test.SilentLogger(), kv: tc.kv}
-			err := h.updateJobStatusKV(context.Background(), "job-1", pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "scene-detector"})
-
-			if tc.wantErr {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
 func TestTryUpdateMilestone(t *testing.T) {
 	writePolicyTests := []struct {
 		name        string

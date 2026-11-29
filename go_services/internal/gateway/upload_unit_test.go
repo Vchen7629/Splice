@@ -107,7 +107,7 @@ func TestUploadVideoRouteU(t *testing.T) {
 		t.Cleanup(fakeStorage.Close)
 
 		h := newVideoHandler(fakeStorage.URL, &MockJS{}, nil)
-		h.kv = &MockKV{PutErr: errors.New("kv unavailable")}
+		h.kv = &MockKV{CreateErr: errors.New("kv unavailable")}
 
 		req := NewUploadRequest(t, "/jobs/upload", "video.mp4", []byte("data"), "1080p", "transcode")
 		w := httptest.NewRecorder()

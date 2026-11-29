@@ -24,7 +24,7 @@ import (
 const (
 	uploadTimeout     = 10 * time.Minute // this needs to stay under the http server WriteTimeout
 	uploadConcurrency = 6                // max uploads of chunked videos to storage at once
-	uploadSizeLimit	  = 10 << 30		 // 10 GiB Limit
+	uploadSizeLimit   = 10 << 30         // 10 GiB Limit
 )
 
 type uploadResponse struct {
@@ -97,8 +97,14 @@ func (v *videoHandler) uploadVideoRoute(w http.ResponseWriter, r *http.Request) 
 
 	jobID := uuid.New().String()
 
-	kh := KVHandler{logger: v.logger, kv: v.kv}
-	if err := kh.updateJobStatusKV(r.Context(), jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "upload"}); err != nil {
+	initState, err := json.Marshal(pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "upload"})
+	if err != nil {
+		http.Error(w, "error marshalling status", http.StatusInternalServerError)
+		v.logger.Error("error marshalling status", "err", err)
+		return
+	}
+
+	if _, err := v.kv.Create(r.Context(), jobID, initState); err != nil {
 		http.Error(w, "failed to record job status", http.StatusInternalServerError)
 		v.logger.Error("failed to update job status kv to processing", "err", err)
 		return
@@ -117,7 +123,7 @@ func (v *videoHandler) uploadVideoRoute(w http.ResponseWriter, r *http.Request) 
 		defer cancel()
 
 		v.logger.Error("failed to submit job", "job_id", jobID, "err", submitErr)
-		if kvErr := kh.updateJobStatusKV(errorCtx, jobID, pipeline.JobStatus{State: pipeline.StateFailed, Stage: "upload"}); kvErr != nil {
+		if _, _, kvErr := tryUpdateMilestone(errorCtx, v.kv, jobID, pipeline.JobStatus{State: pipeline.StateFailed, Stage: "upload"}); kvErr != nil {
 			v.logger.Error("failed to mark job failed", "job_id", jobID, "err", kvErr)
 		}
 		http.Error(w, "failed to process upload", http.StatusInternalServerError)

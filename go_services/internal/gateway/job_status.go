@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -16,27 +15,6 @@ import (
 )
 
 var osExit = os.Exit
-
-type KVHandler struct {
-	logger *slog.Logger
-	kv     jetstream.KeyValue
-}
-
-func (h *KVHandler) updateJobStatusKV(ctx context.Context, JobID string, status pipeline.JobStatus) error {
-	data, err := json.Marshal(status)
-	if err != nil {
-		h.logger.Error("error marshalling status", "err", err)
-		return err
-	}
-
-	_, err = h.kv.Put(ctx, JobID, data)
-	if err != nil {
-		h.logger.Error("failed to write job status to jobStatus kv", "job_id", JobID, "err", err)
-		return err
-	}
-
-	return nil
-}
 
 type milestoneWriteOutcome int
 
