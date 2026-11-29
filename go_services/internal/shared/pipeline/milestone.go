@@ -12,26 +12,25 @@ import (
 	"splice.com/go_services/internal/shared/msgbus"
 )
 
-// reads a job's milestone entry for the jobID and returns the revision, JobStatus, and err (if applicable)
-func GetMilestone(jobMilestoneKV jetstream.KeyValue, jobID string) (uint64, JobStatus, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	entry, err := jobMilestoneKV.Get(ctx, jobID)
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return 0, JobStatus{}, nil
-	}
+// terminate the nats msg if the job is cancelled and return true
+func TerminateIfCancelled(
+	jobMilestoneKV jetstream.KeyValue, msg jetstream.Msg, jobID string, logger *slog.Logger,
+) (shouldCancel, stopJob bool) {
+	_, milestoneStatus, err := GetMilestone(context.Background(), jobMilestoneKV, jobID)
 	if err != nil {
-		return 0, JobStatus{}, fmt.Errorf("failed to fetch from jobMilestoneKV: %w", err)
+		logger.Error("failed to fetch milestoneStatus from KV", "job_id", jobID, "err", err)
+		msgbus.NakWithErrHandling(logger, msg)
+		return false, true
+	}
+	if milestoneStatus.State != StateCancelled {
+		return false, false
 	}
 
-	var current JobStatus
-	err = json.Unmarshal(entry.Value(), &current)
+	err = msg.Term()
 	if err != nil {
-		return 0, JobStatus{}, fmt.Errorf("failed to unmarshal json: %w", err)
+		logger.Error("failed to terminate the cancelled jetstream msg", "job_id", jobID, "err", err)
 	}
-
-	return entry.Revision(), current, nil
+	return true, true
 }
 
 // ranks pipeline stages so AdvanceMilestone can differentiate forward write from stale one
@@ -54,7 +53,7 @@ func AdvanceMilestone(jobMilestoneKV jetstream.KeyValue, jobID string, newStatus
 	}
 
 	for {
-		revision, jobStatus, err := GetMilestone(jobMilestoneKV, jobID)
+		revision, jobStatus, err := GetMilestone(ctx, jobMilestoneKV, jobID)
 		if err != nil {
 			return fmt.Errorf("failed: %w", err)
 		}
@@ -84,23 +83,24 @@ func AdvanceMilestone(jobMilestoneKV jetstream.KeyValue, jobID string, newStatus
 	}
 }
 
-// terminate the nats msg if the job is cancelled and return true
-func TerminateIfCancelled(
-	jobMilestoneKV jetstream.KeyValue, msg jetstream.Msg, jobID string, logger *slog.Logger,
-) (shouldCancel, stopJob bool) {
-	_, milestoneStatus, err := GetMilestone(jobMilestoneKV, jobID)
-	if err != nil {
-		logger.Error("failed to fetch milestoneStatus from KV", "job_id", jobID, "err", err)
-		msgbus.NakWithErrHandling(logger, msg)
-		return false, true
+// reads a job's milestone entry for the jobID and returns the revision, JobStatus, and err (if applicable)
+func GetMilestone(ctx context.Context, jobMilestoneKV jetstream.KeyValue, jobID string) (uint64, JobStatus, error) {
+	ctxT, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	entry, err := jobMilestoneKV.Get(ctxT, jobID)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return 0, JobStatus{}, nil
 	}
-	if milestoneStatus.State != StateCancelled {
-		return false, false
+	if err != nil {
+		return 0, JobStatus{}, fmt.Errorf("failed to fetch from jobMilestoneKV: %w", err)
 	}
 
-	err = msg.Term()
+	var current JobStatus
+	err = json.Unmarshal(entry.Value(), &current)
 	if err != nil {
-		logger.Error("failed to terminate the cancelled jetstream msg", "job_id", jobID, "err", err)
+		return 0, JobStatus{}, fmt.Errorf("failed to unmarshal json: %w", err)
 	}
-	return true, true
+
+	return entry.Revision(), current, nil
 }

@@ -22,19 +22,6 @@ type KVHandler struct {
 	kv     jetstream.KeyValue
 }
 
-func (h *KVHandler) getJobStatusKV(ctx context.Context, jobID string) (jetstream.KeyValueEntry, int, error) {
-	entry, err := h.kv.Get(ctx, jobID)
-	if err != nil {
-		if errors.Is(err, jetstream.ErrKeyNotFound) {
-			return nil, http.StatusNotFound, errors.New("job not found")
-		}
-		h.logger.Error("failed to get job status from kv", "job_id", jobID, "err", err)
-		return nil, http.StatusInternalServerError, errors.New("failed to get job status")
-	}
-
-	return entry, http.StatusOK, nil
-}
-
 func (h *KVHandler) updateJobStatusKV(ctx context.Context, JobID string, status pipeline.JobStatus) error {
 	data, err := json.Marshal(status)
 	if err != nil {
@@ -69,7 +56,7 @@ func tryUpdateMilestone(ctx context.Context, milestoneKV jetstream.KeyValue, job
 			return pipeline.JobStatus{}, milestoneError, ctx.Err()
 		}
 
-		revision, milestoneStatus, getErr := pipeline.GetMilestone(milestoneKV, jobID)
+		revision, milestoneStatus, getErr := pipeline.GetMilestone(ctx, milestoneKV, jobID)
 		if getErr != nil {
 			return pipeline.JobStatus{}, milestoneError, fmt.Errorf("failed: %w", getErr)
 		}
@@ -121,24 +108,19 @@ func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	kh := KVHandler{logger: j.Logger, kv: j.KV}
-
-	entry, httpStatusCode, err := kh.getJobStatusKV(r.Context(), jobID)
+	revision, jobStatus, err := pipeline.GetMilestone(r.Context(), j.KV, jobID)
 	if err != nil {
-		http.Error(w, err.Error(), httpStatusCode)
+		j.Logger.Error("failed to fetch job milestone", "job_id", jobID, "err", err)
+		http.Error(w, "failed to get job status", http.StatusInternalServerError)
 		return
 	}
-
-	var status pipeline.JobStatus
-	err = json.Unmarshal(entry.Value(), &status)
-	if err != nil {
-		j.Logger.Error("failed to unmarshal job status", "job_id", jobID, "err", err)
-		http.Error(w, "failed to parse job status", http.StatusInternalServerError)
+	if revision == 0 {
+		http.Error(w, "job not found", http.StatusNotFound)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(jobStatusResponse{JobID: jobID, State: status.State, Stage: status.Stage, Error: status.Error})
+	err = json.NewEncoder(w).Encode(jobStatusResponse{JobID: jobID, State: jobStatus.State, Stage: jobStatus.Stage, Error: jobStatus.Error})
 	if err != nil {
 		j.Logger.Error("error encoding job status response", "err", err)
 	}
