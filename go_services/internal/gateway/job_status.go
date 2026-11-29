@@ -30,10 +30,6 @@ const maxMilestoneAttempts = 5
 func tryUpdateMilestone(ctx context.Context, milestoneKV jetstream.KeyValue, jobID string, newStatus pipeline.JobStatus) (pipeline.JobStatus, milestoneWriteOutcome, error) {
 	var err error
 	for attempt := range maxMilestoneAttempts {
-		if ctx.Err() != nil {
-			return pipeline.JobStatus{}, milestoneError, ctx.Err()
-		}
-
 		revision, milestoneStatus, getErr := pipeline.GetMilestone(ctx, milestoneKV, jobID)
 		if getErr != nil {
 			return pipeline.JobStatus{}, milestoneError, fmt.Errorf("failed: %w", getErr)
