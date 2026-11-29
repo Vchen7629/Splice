@@ -18,16 +18,16 @@ var allowedContainers = []string{"mov", "mp4", "matroska", "webm", "avi"} // all
 
 // per process type: where job is pub, whether its chunked and which optional field it accepts
 type processSpec struct {
-	subject                                  string
-	chunked                                  bool
-	targetRes, denoiseQuality, targetFormats []string
+	subject                                      string
+	chunked                                      bool
+	allowedRes, allowedQualities, allowedFormats []string
 }
 
 var processTypes = map[string]processSpec{
-	"transcode": {subject: "jobs.video.chunks", chunked: true, targetRes: []string{"480p", "720p", "1080p"}},
-	"denoise":   {subject: "jobs.video.chunks", chunked: true, denoiseQuality: []string{"light", "medium"}},
-	"upscale":   {subject: "jobs.video.upscale", targetRes: []string{"720p", "1080p", "1440p", "4K"}},
-	"convert":   {subject: "jobs.video.convert", targetFormats: []string{"mp4", "mov", "mkv", "webm", "gif"}},
+	"transcode": {subject: "jobs.video.chunks", chunked: true, allowedRes: []string{"480p", "720p", "1080p"}},
+	"denoise":   {subject: "jobs.video.chunks", chunked: true, allowedQualities: []string{"light", "medium"}},
+	"upscale":   {subject: "jobs.video.upscale", allowedRes: []string{"720p", "1080p", "1440p", "4K"}},
+	"convert":   {subject: "jobs.video.convert", allowedFormats: []string{"mp4", "mov", "mkv", "webm", "gif"}},
 }
 
 // validates that jobID is non-empty and is a uuid
@@ -85,10 +85,10 @@ func (p *uploadParams) validate() error {
 	}{
 		{p.processType != "", "missing process_type field"},
 		{known, "invalid process_type field"},
-		{spec.targetRes == nil || p.targetRes != "", "missing target_resolution field"},
-		{spec.targetRes == nil || slices.Contains(spec.targetRes, p.targetRes), "uploaded file target res not allowed"},
-		{p.processType != "denoise" || slices.Contains(spec.denoiseQuality, p.denoiseQuality), "specified denoise quality not allowed"},
-		{p.processType != "convert" || slices.Contains(spec.targetFormats, p.targetFormat), "specified target format not allowed"},
+		{spec.allowedRes == nil || p.targetRes != "", "missing target_resolution field"},
+		{spec.allowedRes == nil || slices.Contains(spec.allowedRes, p.targetRes), "uploaded file target res not allowed"},
+		{spec.allowedQualities == nil || slices.Contains(spec.allowedQualities, p.denoiseQuality), "specified denoise quality not allowed"},
+		{spec.allowedFormats == nil || slices.Contains(spec.allowedFormats, p.targetFormat), "specified target format not allowed"},
 		{storage.ValidatePathSegment(p.filename) == nil, "invalid video filename"},
 	}
 	for _, c := range checks {
