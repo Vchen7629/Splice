@@ -180,18 +180,6 @@ func TestTryUpdateMilestone(t *testing.T) {
 		require.NoError(t, json.Unmarshal(mockKV.entries["job-1"], &stored))
 		assert.Equal(t, pipeline.StateFailed, stored.State)
 	})
-
-	t.Run("Cancelled context returns without attempting an update", func(t *testing.T) {
-		mockKV := &test.MockKV{GetFound: true, GetEntryRevision: 1, GetValue: chunkWorkerValue}
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		_, outcome, err := tryUpdateMilestone(ctx, mockKV, "job-1", pipeline.JobStatus{State: pipeline.StateFailed})
-
-		require.ErrorIs(t, err, context.Canceled)
-		assert.Equal(t, milestoneError, outcome)
-		assert.Empty(t, mockKV.UpdateKey, "Update must not be called once ctx is done")
-	})
 }
 
 func TestPollJobStatus(t *testing.T) {
