@@ -84,7 +84,7 @@ func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	revision, jobStatus, err := pipeline.GetMilestone(r.Context(), j.KV, jobID)
+	revision, s, err := pipeline.GetMilestone(r.Context(), j.KV, jobID)
 	if err != nil {
 		j.Logger.Error("failed to fetch job milestone", "job_id", jobID, "err", err)
 		http.Error(w, "failed to get job status", http.StatusInternalServerError)
@@ -96,7 +96,7 @@ func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(jobStatusResponse{JobID: jobID, State: jobStatus.State, Stage: jobStatus.Stage, Error: jobStatus.Error})
+	err = json.NewEncoder(w).Encode(jobStatusResponse{JobStatus: s, JobID: jobID})
 	if err != nil {
 		j.Logger.Error("error encoding job status response", "err", err)
 	}
@@ -223,7 +223,7 @@ func (j *JobStatusHandler) JobEvents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			resp := jobStatusResponse{JobID: jobID, State: current.State, Stage: current.Stage, Error: current.Error}
+			resp := jobStatusResponse{JobStatus: current, JobID: jobID}
 			err = writeSSEEvent(w, "status", resp)
 			if err != nil {
 				return

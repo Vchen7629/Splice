@@ -122,7 +122,7 @@ func (c *cancelHandler) cancelProcessingRoute(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	err = json.NewEncoder(w).Encode(jobStatusResponse{JobID: jobID, State: result.State, Stage: result.Stage})
+	err = json.NewEncoder(w).Encode(jobStatusResponse{JobStatus: result, JobID: jobID})
 	if err != nil {
 		c.logger.Error("error encoding success http response", "err", err)
 		return
