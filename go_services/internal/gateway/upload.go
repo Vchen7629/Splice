@@ -138,9 +138,6 @@ var uploadAcquireTimeout = 10 * time.Second
 
 // for the upload route concurrency control semaphore
 func (v *videoHandler) acquireUploadSlot(ctx context.Context) (release func(), ok bool) {
-	if v.uploadSem == nil { // unlimited for tests
-		return func() {}, true
-	}
 	select {
 	case v.uploadSem <- struct{}{}: // acquire the upload slot
 		return func() { <-v.uploadSem }, true
@@ -153,11 +150,7 @@ func (v *videoHandler) acquireUploadSlot(ctx context.Context) (release func(), o
 
 // sets the limit for the upload size, validates the upload request and returns the upload values
 func (v *videoHandler) parseUploadRequest(w http.ResponseWriter, r *http.Request) (uploadParams, multipart.File, error) {
-	limit := v.maxUploadBytes
-	if limit == 0 {
-		limit = 10 << 30 // 10 GB
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	r.Body = http.MaxBytesReader(w, r.Body, v.maxUploadBytes) // 10GiB limit
 
 	err := r.ParseMultipartForm(32 << 20)
 	if err != nil {

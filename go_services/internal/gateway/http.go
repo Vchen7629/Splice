@@ -53,7 +53,7 @@ func StartHttpApi(
 ) *http.Server {
 	router := http.NewServeMux()
 
-	vh := &videoHandler{logger: logger, js: js, kv: kv, uploadSem: make(chan struct{}, cfg.MaxConcurrentUploads), storageURL: cfg.StorageURL}
+	vh := &videoHandler{logger: logger, js: js, kv: kv, uploadSem: make(chan struct{}, cfg.MaxConcurrentUploads), storageURL: cfg.StorageURL, maxUploadBytes: 10 << 30} // 10GiB
 	jh := &JobStatusHandler{Logger: logger, NC: nc, KV: kv, URLs: cfg.URLs, HealthClient: &http.Client{Timeout: 3 * time.Second}}
 	ch := &cancelHandler{logger: logger, kv: kv}
 
