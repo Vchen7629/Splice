@@ -51,29 +51,6 @@ func StartGoService(t *testing.T, binary, cwd string, env map[string]string) {
 	})
 }
 
-func StartSceneDetector(t *testing.T, cwd, natsURL, filerURL string) {
-	t.Helper()
-	sceneDetectorRoot, err := filepath.Abs("../../../python_services/scene-detector")
-	require.NoError(t, err)
-
-	cmd := exec.Command(
-		filepath.Join(sceneDetectorRoot, ".venv", "bin", "python"),
-		"-m", "src.service",
-	)
-	cmd.Dir = cwd
-	cmd.Env = MergeEnv(map[string]string{
-		"NATS_URL":         natsURL,
-		"BASE_STORAGE_URL": filerURL,
-		"PYTHONPATH":       sceneDetectorRoot,
-	})
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-}
 
 // SetupPipeline starts all services and returns the gateway base URL (handling both
 // upload and status routes), the same URL again for callers still expecting a separate
@@ -131,7 +108,6 @@ func SetupPipeline(t *testing.T, numTranscoderWorkers int, filerURL string) (str
 	WaitForHTTP(t, gatewayURL+"/jobs/probe/status", 10*time.Second)
 
 	StartGoService(t, recombinerBin, filepath.Join(servicesDir, "video-recombiner"), sharedEnv)
-	StartSceneDetector(t, filepath.Join(servicesDir, "scene-detector"), natsURL, filerURL)
 
 	// NOTE: multiple transcoder workers share the host /tmp because they run as
 	// plain OS processes. In production each worker is containerised with its own
