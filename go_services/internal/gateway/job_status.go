@@ -72,10 +72,8 @@ func tryUpdateMilestone(ctx context.Context, milestoneKV jetstream.KeyValue, job
 }
 
 type jobStatusResponse struct {
-	JobID string            `json:"job_id"`
-	State pipeline.JobState `json:"state"`
-	Stage string            `json:"stage"`
-	Error string            `json:"error,omitempty"`
+	pipeline.JobStatus
+	JobID string `json:"job_id"`
 }
 
 func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request) {
