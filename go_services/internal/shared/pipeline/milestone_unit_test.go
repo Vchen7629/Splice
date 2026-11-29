@@ -12,11 +12,10 @@ import (
 )
 
 func TestGetMilestone(t *testing.T) {
-
 	t.Run("key that doesnt exist returns revision 0 and zero-value status", func(t *testing.T) {
 		mockKV := &test.MockKV{}
 
-		revision, status, err := GetMilestone(mockKV, "some-jobID")
+		revision, status, err := GetMilestone(t.Context(), mockKV, "some-jobID")
 
 		require.NoError(t, err)
 		assert.Zero(t, revision)
@@ -26,7 +25,7 @@ func TestGetMilestone(t *testing.T) {
 	t.Run("error fetching from keyValue returns error", func(t *testing.T) {
 		mockKV := &test.MockKV{GetErr: errors.New("Some error")}
 
-		revision, status, err := GetMilestone(mockKV, "some-jobID")
+		revision, status, err := GetMilestone(t.Context(), mockKV, "some-jobID")
 
 		require.Error(t, err)
 		assert.Equal(t, err.Error(), "failed to fetch from jobMilestoneKV: Some error")
@@ -40,7 +39,7 @@ func TestGetMilestone(t *testing.T) {
 			GetValue: []byte(`{[`),
 		}
 
-		revision, status, err := GetMilestone(mockKV, "job-1")
+		revision, status, err := GetMilestone(t.Context(), mockKV, "job-1")
 
 		require.Error(t, err)
 		assert.Equal(t, err.Error(), "failed to unmarshal json: invalid character '[' looking for beginning of object key string")
@@ -55,7 +54,7 @@ func TestGetMilestone(t *testing.T) {
 			GetEntryRevision: 5,
 		}
 
-		revision, status, err := GetMilestone(mockKV, "job-1")
+		revision, status, err := GetMilestone(t.Context(), mockKV, "job-1")
 
 		require.NoError(t, err)
 		assert.Equal(t, uint64(5), revision)

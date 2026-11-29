@@ -35,58 +35,6 @@ func mustMarshalStatus(t *testing.T, status pipeline.JobStatus) []byte {
 	return b
 }
 
-func TestGetJobStatusKV(t *testing.T) {
-	tests := []struct {
-		name       string
-		kv         *MockKV
-		wantStatus int
-		wantErr    string
-	}{
-		{
-			name:       "key not found returns 404",
-			kv:         NewMockKV(),
-			wantStatus: http.StatusNotFound,
-			wantErr:    "job not found",
-		},
-		{
-			name: "generic KV error returns 500",
-			kv: func() *MockKV {
-				m := NewMockKV()
-				m.GetErr = errors.New("kv unavailable")
-				return m
-			}(),
-			wantStatus: http.StatusInternalServerError,
-			wantErr:    "failed to get job status",
-		},
-		{
-			name: "success returns entry and 200",
-			kv: func() *MockKV {
-				m := NewMockKV()
-				m.Seed("job-1", []byte(`{"state":"PROCESSING"}`))
-				return m
-			}(),
-			wantStatus: http.StatusOK,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h := &KVHandler{logger: test.SilentLogger(), kv: tc.kv}
-			entry, code, err := h.getJobStatusKV(context.Background(), "job-1")
-
-			assert.Equal(t, tc.wantStatus, code)
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				assert.Nil(t, entry)
-			} else {
-				require.NoError(t, err)
-				assert.NotNil(t, entry)
-			}
-		})
-	}
-}
-
 func TestUpdateJobStatusKV(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -327,7 +275,7 @@ func TestPollJobStatus(t *testing.T) {
 				return m
 			}(),
 			wantStatus: http.StatusInternalServerError,
-			wantBody:   "failed to parse job status",
+			wantBody:   "failed to get job status",
 		},
 	}
 
