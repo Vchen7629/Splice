@@ -113,9 +113,9 @@ func TestJobEvents_FullLifecycle(t *testing.T) {
 	assert.Equal(t, 42, got.Progress)
 
 	// stage transition
-	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "scene-detector"})
+	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "chunk-worker"})
 	status = decodeSSEEvent[jobStatusResponse](t, waitForSSEEvent(t, r, 5*time.Second), "status")
-	assert.Equal(t, "scene-detector", status.Stage)
+	assert.Equal(t, "chunk-worker", status.Stage)
 
 	// terminal state closes the conn
 	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateComplete})
@@ -139,8 +139,8 @@ func TestJobEvents_HealthFlip(t *testing.T) {
 	defer stageSrv.Close()
 
 	jobID := uuid.New().String()
-	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "scene-detector"})
-	ts := newTestServer(t, ServiceURLs{SceneDetector: stageSrv.URL})
+	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "chunk-worker"})
+	ts := newTestServer(t, ServiceURLs{ChunkWorker: stageSrv.URL})
 	_, r := connectSSE(t, context.Background(), ts, jobID)
 
 	waitForSSEEvent(t, r, 5*time.Second)
@@ -149,13 +149,13 @@ func TestJobEvents_HealthFlip(t *testing.T) {
 	assert.Equal(t, "DEGRADED", string(h.State))
 
 	healthy.Store(true)
-	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "scene-detector"})
+	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "chunk-worker"})
 
 	waitForSSEEvent(t, r, 5*time.Second) // status event for the re-Put
 	h = decodeSSEEvent[healthEvent](t, waitForSSEEvent(t, r, 5*time.Second), "health")
 	assert.Equal(t, "PROCESSING", string(h.State))
 
-	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "scene-detector"})
+	seedStatus(t, jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "chunk-worker"})
 	ev := waitForSSEEvent(t, r, 5*time.Second)
 	assert.Equal(t, "status", ev.Event, "no duplicate health event should follow an unchanged reading")
 }

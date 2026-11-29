@@ -13,7 +13,6 @@ import (
 
 func TestForStage(t *testing.T) {
 	urls := ServiceURLs{
-		SceneDetector:   "http://scene:9098",
 		ChunkWorker:     "http://chunkworker:9095",
 		Recombiner:      "http://recombiner:9090",
 		VideoUpscaling:  "http://upscaling:9101",
@@ -25,7 +24,6 @@ func TestForStage(t *testing.T) {
 		wantURL string
 		wantOK  bool
 	}{
-		{"scene-detector", "http://scene:9098", true},
 		{"chunk-worker", "http://chunkworker:9095", true},
 		{"video-recombiner", "http://recombiner:9090", true},
 		{"video-upscaling", "http://upscaling:9101", true},
