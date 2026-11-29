@@ -74,11 +74,10 @@ func NewUploadRequest(t *testing.T, target, filename string, fileContent []byte,
 // Seed pre-populates entries; GetErr forces an error on every Get; PutErr forces an error on every Put.
 type MockKV struct {
 	jetstream.KeyValue
+	CreateErr    error
 	GetErr       error
-	PutErr       error
 	WatchErr     error
 	UpdateErr    error
-	PutCalled    atomic.Bool
 	UpdateCalled atomic.Bool
 	entries      map[string][]byte
 }
@@ -95,6 +94,20 @@ func (m *MockKV) Seed(key string, value []byte) {
 	m.entries[key] = value
 }
 
+func (m *MockKV) Create(_ context.Context, key string, value []byte, _ ...jetstream.KVCreateOpt) (uint64, error) {
+	if m.CreateErr != nil {
+		return 0, m.CreateErr
+	}
+	if m.entries == nil {
+		m.entries = make(map[string][]byte)
+	}
+	if _, exists := m.entries[key]; exists {
+		return 0, jetstream.ErrKeyExists
+	}
+	m.entries[key] = value
+	return 1, nil
+}
+
 func (m *MockKV) Get(_ context.Context, key string) (jetstream.KeyValueEntry, error) {
 	if m.GetErr != nil {
 		return nil, m.GetErr
@@ -104,11 +117,6 @@ func (m *MockKV) Get(_ context.Context, key string) (jetstream.KeyValueEntry, er
 		return nil, jetstream.ErrKeyNotFound
 	}
 	return &MockKVEntry{value: v, revision: 1}, nil // a seeded entry exists, and real entries start at revision 1
-}
-
-func (m *MockKV) Put(_ context.Context, _ string, _ []byte) (uint64, error) {
-	m.PutCalled.Store(true)
-	return 0, m.PutErr
 }
 
 func (m *MockKV) Watch(_ context.Context, _ string, _ ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {

@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"splice.com/go_services/internal/shared/test"
 )
 
 func TestUploadVideoRouteU(t *testing.T) {
@@ -108,7 +107,7 @@ func TestUploadVideoRouteU(t *testing.T) {
 		t.Cleanup(fakeStorage.Close)
 
 		h := newVideoHandler(fakeStorage.URL, &MockJS{}, nil)
-		h.kv = &MockKV{PutErr: errors.New("kv unavailable")}
+		h.kv = &MockKV{CreateErr: errors.New("kv unavailable")}
 
 		req := NewUploadRequest(t, "/jobs/upload", "video.mp4", []byte("data"), "1080p", "transcode")
 		w := httptest.NewRecorder()
@@ -157,8 +156,8 @@ func TestUploadVideoRouteU(t *testing.T) {
 	})
 
 	t.Run("Rejects uploads exceeding MaxUploadBytes", func(t *testing.T) {
-		h := &videoHandler{test.SilentLogger(), &test.MockJS{}, &test.MockKV{}, "", nil, 100}
-		defer func() { h.maxUploadBytes = 0 }()
+		h := newVideoHandler("", &MockJS{}, nil)
+		h.maxUploadBytes = 100
 
 		req := NewUploadRequest(t, "/jobs", "big.mp4", bytes.Repeat([]byte("x"), 200), "1080p", "transcode")
 		rec := httptest.NewRecorder()

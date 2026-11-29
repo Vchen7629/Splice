@@ -20,10 +20,12 @@ import (
 
 func newUploadHandler(js jetstream.JetStream, kv jetstream.KeyValue, filerURL string) *videoHandler {
 	return &videoHandler{
-		logger:     test.SilentLogger(),
-		js:         js,
-		kv:         kv,
-		storageURL: filerURL,
+		logger:         test.SilentLogger(),
+		js:             js,
+		kv:             kv,
+		storageURL:     filerURL,
+		uploadSem:      make(chan struct{}, 100),
+		maxUploadBytes: 10 << 30,
 	}
 }
 

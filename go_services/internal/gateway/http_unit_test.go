@@ -38,13 +38,16 @@ func startTestServer(t *testing.T, kv jetstream.KeyValue) (*http.Server, string)
 }
 
 func newVideoHandler(storageURL string, js *MockJS, uploadSem chan struct{}) *videoHandler {
+	if uploadSem == nil {
+		uploadSem = make(chan struct{}, 100)
+	}
 	return &videoHandler{
 		logger:         stest.SilentLogger(),
 		js:             js,
 		kv:             &MockKV{},
 		storageURL:     storageURL,
 		uploadSem:      uploadSem,
-		maxUploadBytes: 0,
+		maxUploadBytes: 10 << 30,
 	}
 }
 

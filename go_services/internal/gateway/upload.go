@@ -24,6 +24,7 @@ import (
 const (
 	uploadTimeout     = 10 * time.Minute // this needs to stay under the http server WriteTimeout
 	uploadConcurrency = 6                // max uploads of chunked videos to storage at once
+	uploadSizeLimit   = 10 << 30         // 10 GiB Limit
 )
 
 type uploadResponse struct {
@@ -96,10 +97,11 @@ func (v *videoHandler) uploadVideoRoute(w http.ResponseWriter, r *http.Request) 
 
 	jobID := uuid.New().String()
 
-	kh := KVHandler{logger: v.logger, kv: v.kv}
-	if err := kh.updateJobStatusKV(r.Context(), jobID, pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "upload"}); err != nil {
+	initState, _ := json.Marshal(pipeline.JobStatus{State: pipeline.StateProcessing, Stage: "upload"}) // json marshal on plain str fields cant fail
+
+	if _, err := v.kv.Create(r.Context(), jobID, initState); err != nil {
 		http.Error(w, "failed to record job status", http.StatusInternalServerError)
-		v.logger.Error("failed to update job status kv to processing", "err", err)
+		v.logger.Error("failed to update job status kv to processing", "job_id", jobID, "err", err)
 		return
 	}
 
@@ -116,7 +118,7 @@ func (v *videoHandler) uploadVideoRoute(w http.ResponseWriter, r *http.Request) 
 		defer cancel()
 
 		v.logger.Error("failed to submit job", "job_id", jobID, "err", submitErr)
-		if kvErr := kh.updateJobStatusKV(errorCtx, jobID, pipeline.JobStatus{State: pipeline.StateFailed, Stage: "upload"}); kvErr != nil {
+		if _, _, kvErr := tryUpdateMilestone(errorCtx, v.kv, jobID, pipeline.JobStatus{State: pipeline.StateFailed, Stage: "upload"}); kvErr != nil {
 			v.logger.Error("failed to mark job failed", "job_id", jobID, "err", kvErr)
 		}
 		http.Error(w, "failed to process upload", http.StatusInternalServerError)
@@ -138,9 +140,6 @@ var uploadAcquireTimeout = 10 * time.Second
 
 // for the upload route concurrency control semaphore
 func (v *videoHandler) acquireUploadSlot(ctx context.Context) (release func(), ok bool) {
-	if v.uploadSem == nil { // unlimited for tests
-		return func() {}, true
-	}
 	select {
 	case v.uploadSem <- struct{}{}: // acquire the upload slot
 		return func() { <-v.uploadSem }, true
@@ -153,11 +152,7 @@ func (v *videoHandler) acquireUploadSlot(ctx context.Context) (release func(), o
 
 // sets the limit for the upload size, validates the upload request and returns the upload values
 func (v *videoHandler) parseUploadRequest(w http.ResponseWriter, r *http.Request) (uploadParams, multipart.File, error) {
-	limit := v.maxUploadBytes
-	if limit == 0 {
-		limit = 10 << 30 // 10 GB
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	r.Body = http.MaxBytesReader(w, r.Body, v.maxUploadBytes)
 
 	err := r.ParseMultipartForm(32 << 20)
 	if err != nil {
