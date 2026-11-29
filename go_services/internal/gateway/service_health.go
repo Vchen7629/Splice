@@ -12,19 +12,20 @@ type ServiceURLs struct {
 	FormatConverter string
 }
 
+// returns the service url for specified stage and if its probable for health checks
 func (s ServiceURLs) forStage(stage string) (string, bool) {
-	urls := map[string]string{
-		"chunk-worker":     s.ChunkWorker,
-		"video-recombiner": s.Recombiner,
-		"video-upscaling":  s.VideoUpscaling,
-		"format-converter": s.FormatConverter,
+	var url string
+	switch stage {
+	case "chunk-worker":
+		url = s.ChunkWorker
+	case "video-recombiner":
+		url = s.Recombiner
+	case "video-upscaling":
+		url = s.VideoUpscaling
+	case "format-converter":
+		url = s.FormatConverter
 	}
-
-	url, ok := urls[stage]
-	if !ok || url == "" {
-		return "", false
-	}
-	return url, true
+	return url, url != ""
 }
 
 func isServiceHealthy(httpClient *http.Client, baseURL string, logger *slog.Logger) bool {
