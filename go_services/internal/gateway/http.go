@@ -74,7 +74,7 @@ func StartHttpApi(
 
 	server := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
-		Handler:           Cors(service.ApiRequestLogging(router)),
+		Handler:           cors(service.ApiRequestLogging(router)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ReadTimeout:       15 * time.Minute,

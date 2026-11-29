@@ -1,11 +1,10 @@
 //go:build unit
 
-package gateway_test
+package gateway
 
 import (
 	"net/http"
 	"net/http/httptest"
-	"splice.com/go_services/internal/gateway"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,7 +63,7 @@ func TestCors(t *testing.T) {
 			req.Header.Set("Origin", tt.origin)
 			recorder := httptest.NewRecorder()
 
-			gateway.Cors(mockHandler).ServeHTTP(recorder, req)
+			cors(mockHandler).ServeHTTP(recorder, req)
 
 			assert.Equal(t, tt.expectStatus, recorder.Code)
 			assert.Equal(t, tt.expectAllowOrigin, recorder.Header().Get("Access-Control-Allow-Origin"))
