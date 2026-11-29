@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -106,8 +105,7 @@ func (v *videoHandler) uploadVideoRoute(w http.ResponseWriter, r *http.Request) 
 
 	var submitErr error
 
-	splitProcessing := []string{"transcode", "denoise"}
-	if slices.Contains(splitProcessing, uploadParams.processType) {
+	if processTypes[uploadParams.processType].chunked {
 		submitErr = v.submitChunked(r.Context(), jobID, tempFile.Name(), uploadParams, info)
 	} else {
 		submitErr = v.submitWhole(r.Context(), jobID, tempFile.Name(), uploadParams, info)
@@ -171,13 +169,13 @@ func (v *videoHandler) parseUploadRequest(w http.ResponseWriter, r *http.Request
 		return uploadParams{}, nil, errors.New("missing video file")
 	}
 
-	targetRes, targetFormat, denoiseQuality, processType := r.FormValue("target_resolution"), r.FormValue("target_format"), r.FormValue("denoise_quality"), r.FormValue("process_type")
-	if err := validateUploadFields(header.Filename, targetRes, targetFormat, processType, denoiseQuality); err != nil {
+	p := uploadParams{header.Filename, r.FormValue("target_resolution"), r.FormValue("target_format"), r.FormValue("process_type"), r.FormValue("denoise_quality")}
+	if err := p.validate(); err != nil {
 		_ = file.Close()
 		return uploadParams{}, nil, err
 	}
 
-	return uploadParams{header.Filename, targetRes, targetFormat, processType, denoiseQuality}, file, nil
+	return p, file, nil
 }
 
 // splits the video into video and audio chunks, uploads the chunks to storage, and publishes the chunk messages to nats, used for transcode/denoise
@@ -203,7 +201,7 @@ func (v *videoHandler) submitChunked(ctx context.Context, jobID, videoPath strin
 			ChunkRef:    pipeline.ChunkRef{JobID: jobID, ChunkIndex: i},
 			TotalChunks: len(videoChunkURLs), StorageURL: chunkURL, AudioURL: audioURL, AudioVideoOffset: info.avOffset,
 			TargetResolution: params.targetRes, DenoiseQuality: params.denoiseQuality, Operation: params.processType,
-		}, processSubjects[params.processType],
+		}, processTypes[params.processType].subject,
 		); err != nil {
 			return fmt.Errorf("error publishing chunk %d: %w", i, err)
 		}
@@ -255,7 +253,7 @@ func (v *videoHandler) submitWhole(ctx context.Context, jobID, videoPath string,
 			JobID:            jobID,
 			TargetResolution: params.targetRes, TargetFormat: params.targetFormat, SourceResolution: fmt.Sprintf("%dp", info.height),
 			StorageURL: url, Operation: params.processType,
-		}, processSubjects[params.processType],
+		}, processTypes[params.processType].subject,
 	); err != nil {
 		return fmt.Errorf("error publishing whole video job: %w", err)
 	}

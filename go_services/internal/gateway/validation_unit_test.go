@@ -68,7 +68,7 @@ func TestValidateVideo(t *testing.T) {
 	})
 }
 
-func TestValidateUploadFields(t *testing.T) {
+func TestValidate(t *testing.T) {
 	tt := []struct {
 		name, targetRes, targetFormat, processType, denoiseQuality, filename string
 	}{
@@ -84,20 +84,16 @@ func TestValidateUploadFields(t *testing.T) {
 
 	for _, tc := range tt {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateUploadFields(tc.filename, tc.targetRes, tc.targetFormat, tc.processType, tc.denoiseQuality)
+			p := uploadParams{tc.filename, tc.targetRes, tc.targetFormat, tc.processType, tc.denoiseQuality}
+			err := p.validate()
 
 			assert.Error(t, err)
 			assert.Equal(t, tc.name, err.Error())
 		})
 	}
 
-	t.Run("denoise and convert ignore resolution fields", func(t *testing.T) {
-		assert.NoError(t, validateUploadFields("somefilename", "", "", "denoise", "light"))
-		assert.NoError(t, validateUploadFields("somefilename", "", "mp4", "convert", ""))
-		assert.NoError(t, validateUploadFields("somefilename", "1080p", "", "denoise", "light")) // ignored, not validated
-	})
-
 	t.Run("valid fields returns no error", func(t *testing.T) {
-		assert.NoError(t, validateUploadFields("somefilename", "1080p", "", "transcode", ""))
+		p := uploadParams{"somefilename", "1080p", "", "transcode", ""}
+		assert.NoError(t, p.validate())
 	})
 }

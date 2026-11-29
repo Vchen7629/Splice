@@ -9,6 +9,27 @@ import (
 	"splice.com/go_services/internal/shared/storage"
 )
 
+const (
+	maxFramePixels = 8192 * 4608 // allows videos up to 8K
+	maxTotalPixels = 1e12        // w*h*frames, approximate workload limit against decompression-bomb
+)
+
+var allowedContainers = []string{"mov", "mp4", "matroska", "webm", "avi"} // allowed video formats
+
+// per process type: where job is pub, whether its chunked and which optional field it accepts
+type processSpec struct {
+	subject                                      string
+	chunked                                      bool
+	allowedRes, allowedQualities, allowedFormats []string
+}
+
+var processTypes = map[string]processSpec{
+	"transcode": {subject: "jobs.video.chunks", chunked: true, allowedRes: []string{"480p", "720p", "1080p"}},
+	"denoise":   {subject: "jobs.video.chunks", chunked: true, allowedQualities: []string{"light", "medium"}},
+	"upscale":   {subject: "jobs.video.upscale", allowedRes: []string{"720p", "1080p", "1440p", "4K"}},
+	"convert":   {subject: "jobs.video.convert", allowedFormats: []string{"mp4", "mov", "mkv", "webm", "gif"}},
+}
+
 // validates that jobID is non-empty and is a uuid
 func validateJobID(jobID string) error {
 	parsed, err := uuid.Parse(jobID)
@@ -18,19 +39,6 @@ func validateJobID(jobID string) error {
 
 	return nil
 }
-
-const (
-	maxFramePixels = 8192 * 4608 // allows videos up to 8K
-	maxTotalPixels = 1e12        // w*h*frames, approximate workload limit against decompression-bomb
-)
-
-var allowedContainers = []string{"mov", "mp4", "matroska", "webm", "avi"} // allowed video formats
-var allowedTargetRes = map[string][]string{
-	"transcode": {"480p", "720p", "1080p"},
-	"upscale":   {"720p", "1080p", "1440p", "4K"},
-}
-var allowedTargetFormat = []string{"mp4", "mov", "mkv", "webm", "gif"}
-var allowedDenoiseQualities = []string{"light", "medium"}
 
 type rejectError struct{ reason string }
 
@@ -65,17 +73,9 @@ func validateVideo(info videoInfo, size int64) error {
 	return nil
 }
 
-var processSubjects = map[string]string{
-	"transcode": "jobs.video.chunks",
-	"denoise":   "jobs.video.chunks",
-	"upscale":   "jobs.video.upscale",
-	"convert":   "jobs.video.convert",
-}
-
 // validates that the request FormValues are non empty, filename is valid, and processType is valid
-func validateUploadFields(filename, targetRes, targetFormat, processType, denoiseQuality string) error {
-	allowedRes, takesResolution := allowedTargetRes[processType]
-	_, processTypeKnown := processSubjects[processType]
+func (p *uploadParams) validate() error {
+	spec, known := processTypes[p.processType]
 
 	// NOTE: Right now it ignores target and source res for services that are not transcode or upscale so
 	// attackers can just pass in any resolution but its harmless since the services itself will not use them
@@ -83,13 +83,13 @@ func validateUploadFields(filename, targetRes, targetFormat, processType, denois
 		isValid bool
 		msg     string
 	}{
-		{processType != "", "missing process_type field"},
-		{processTypeKnown, "invalid process_type field"},
-		{!takesResolution || targetRes != "", "missing target_resolution field"},
-		{!takesResolution || slices.Contains(allowedRes, targetRes), "uploaded file target res not allowed"},
-		{processType != "denoise" || slices.Contains(allowedDenoiseQualities, denoiseQuality), "specified denoise quality not allowed"},
-		{processType != "convert" || slices.Contains(allowedTargetFormat, targetFormat), "specified target format not allowed"},
-		{storage.ValidatePathSegment(filename) == nil, "invalid video filename"},
+		{p.processType != "", "missing process_type field"},
+		{known, "invalid process_type field"},
+		{spec.allowedRes == nil || p.targetRes != "", "missing target_resolution field"},
+		{spec.allowedRes == nil || slices.Contains(spec.allowedRes, p.targetRes), "uploaded file target res not allowed"},
+		{spec.allowedQualities == nil || slices.Contains(spec.allowedQualities, p.denoiseQuality), "specified denoise quality not allowed"},
+		{spec.allowedFormats == nil || slices.Contains(spec.allowedFormats, p.targetFormat), "specified target format not allowed"},
+		{storage.ValidatePathSegment(p.filename) == nil, "invalid video filename"},
 	}
 	for _, c := range checks {
 		if !c.isValid {
