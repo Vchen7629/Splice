@@ -110,9 +110,6 @@ func (c *cancelHandler) cancelProcessingRoute(w http.ResponseWriter, r *http.Req
 
 	w.Header().Set("Content-Type", "application/json")
 
-	var result pipeline.JobStatus
-	var outcome milestoneWriteOutcome
-
 	result, outcome, err := tryUpdateMilestone(ctx, c.kv, jobID, pipeline.JobStatus{State: pipeline.StateCancelled})
 	if err != nil {
 		errMsg := "failed to update current stage for jobID as CANCELLED"
