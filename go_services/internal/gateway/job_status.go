@@ -30,10 +30,6 @@ const maxMilestoneAttempts = 5
 func tryUpdateMilestone(ctx context.Context, milestoneKV jetstream.KeyValue, jobID string, newStatus pipeline.JobStatus) (pipeline.JobStatus, milestoneWriteOutcome, error) {
 	var err error
 	for attempt := range maxMilestoneAttempts {
-		if ctx.Err() != nil {
-			return pipeline.JobStatus{}, milestoneError, ctx.Err()
-		}
-
 		revision, milestoneStatus, getErr := pipeline.GetMilestone(ctx, milestoneKV, jobID)
 		if getErr != nil {
 			return pipeline.JobStatus{}, milestoneError, fmt.Errorf("failed: %w", getErr)
@@ -72,10 +68,8 @@ func tryUpdateMilestone(ctx context.Context, milestoneKV jetstream.KeyValue, job
 }
 
 type jobStatusResponse struct {
-	JobID string            `json:"job_id"`
-	State pipeline.JobState `json:"state"`
-	Stage string            `json:"stage"`
-	Error string            `json:"error,omitempty"`
+	pipeline.JobStatus
+	JobID string `json:"job_id"`
 }
 
 func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +80,7 @@ func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	revision, jobStatus, err := pipeline.GetMilestone(r.Context(), j.KV, jobID)
+	revision, s, err := pipeline.GetMilestone(r.Context(), j.KV, jobID)
 	if err != nil {
 		j.Logger.Error("failed to fetch job milestone", "job_id", jobID, "err", err)
 		http.Error(w, "failed to get job status", http.StatusInternalServerError)
@@ -98,7 +92,7 @@ func (j *JobStatusHandler) PollJobStatus(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	err = json.NewEncoder(w).Encode(jobStatusResponse{JobID: jobID, State: jobStatus.State, Stage: jobStatus.Stage, Error: jobStatus.Error})
+	err = json.NewEncoder(w).Encode(jobStatusResponse{JobStatus: s, JobID: jobID})
 	if err != nil {
 		j.Logger.Error("error encoding job status response", "err", err)
 	}
@@ -225,7 +219,7 @@ func (j *JobStatusHandler) JobEvents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			resp := jobStatusResponse{JobID: jobID, State: current.State, Stage: current.Stage, Error: current.Error}
+			resp := jobStatusResponse{JobStatus: current, JobID: jobID}
 			err = writeSSEEvent(w, "status", resp)
 			if err != nil {
 				return

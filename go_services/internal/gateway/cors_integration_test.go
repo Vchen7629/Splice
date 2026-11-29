@@ -1,13 +1,11 @@
 //go:build integration
 
-package gateway_test
+package gateway
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"splice.com/go_services/internal/gateway"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +17,7 @@ func newCorsServer(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	return httptest.NewServer(gateway.Cors(mux))
+	return httptest.NewServer(cors(mux))
 }
 
 func TestCorsIntegration(t *testing.T) {

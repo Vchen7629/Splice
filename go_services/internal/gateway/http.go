@@ -74,7 +74,7 @@ func StartHttpApi(
 
 	server := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
-		Handler:           Cors(service.ApiRequestLogging(router)),
+		Handler:           cors(service.ApiRequestLogging(router)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ReadTimeout:       15 * time.Minute,
@@ -110,9 +110,6 @@ func (c *cancelHandler) cancelProcessingRoute(w http.ResponseWriter, r *http.Req
 
 	w.Header().Set("Content-Type", "application/json")
 
-	var result pipeline.JobStatus
-	var outcome milestoneWriteOutcome
-
 	result, outcome, err := tryUpdateMilestone(ctx, c.kv, jobID, pipeline.JobStatus{State: pipeline.StateCancelled})
 	if err != nil {
 		errMsg := "failed to update current stage for jobID as CANCELLED"
@@ -125,7 +122,7 @@ func (c *cancelHandler) cancelProcessingRoute(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	err = json.NewEncoder(w).Encode(jobStatusResponse{JobID: jobID, State: result.State, Stage: result.Stage})
+	err = json.NewEncoder(w).Encode(jobStatusResponse{JobStatus: result, JobID: jobID})
 	if err != nil {
 		c.logger.Error("error encoding success http response", "err", err)
 		return

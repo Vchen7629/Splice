@@ -11,15 +11,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/go-playground/validator/v10"
 	"splice.com/go_services/internal/shared/storage"
 )
 
 // handler for streaming the completed out video for a given job ID
 func (v *videoHandler) downloadVideoRoute(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
-		JobID    string `json:"job_id" validate:"required,uuid"`
-		FileName string `json:"file_name" validate:"required,min=2"`
+		JobID    string `json:"job_id"`
+		FileName string `json:"file_name"`
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<10) // 1 KiB limit for download request body
@@ -27,13 +26,6 @@ func (v *videoHandler) downloadVideoRoute(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		v.logger.Error("error decoding the request body", "err", err)
 		http.Error(w, "invalid json payload", http.StatusBadRequest)
-		return
-	}
-
-	err = validator.New().Struct(payload)
-	if err != nil {
-		v.logger.Error("error validating request body", "err", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
